@@ -46,12 +46,12 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 1.2: Pure ordering helper module shared/utils/participant_ordering.py (stub, xfail tests, implement)
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 27-37)
 
-### [ ] Phase 2: Additive migration, model columns, backfill
+### [x] Phase 2: Additive migration, model columns, backfill
 
-- [ ] Task 2.1: Backfill module with unit tests and integration test
+- [x] Task 2.1: Backfill module with unit tests and integration test
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 40-51)
 
-- [ ] Task 2.2: Alembic migration 1 (nullable sort_key, is_selected, unique constraint) and model columns
+- [x] Task 2.2: Alembic migration 1 (nullable sort_key, is_selected, unique constraint) and model columns
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 52-62)
 
 ### [ ] Phase 3: Button joins write sort_key (API and bot)

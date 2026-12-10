@@ -26,6 +26,8 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
     CheckConstraint,
     ForeignKey,
     SmallInteger,
@@ -88,6 +90,13 @@ class GameParticipant(Base):
     position: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, server_default=text(str(UNPOSITIONED_SENTINEL))
     )
+    # Single ordering key (epoch microseconds minus a tier offset; ascending =
+    # higher in the list). See shared.utils.participant_ordering.
+    sort_key: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Waitlist-mode selection, independent of how the participant was added.
+    is_selected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     # Relationships
     game: Mapped["GameSession"] = relationship("GameSession", back_populates="participants")
@@ -103,6 +112,13 @@ class GameParticipant(Base):
             "game_session_id",
             "user_id",
             name="unique_game_participant",
+        ),
+        UniqueConstraint(
+            "game_session_id",
+            "sort_key",
+            name="unique_game_sort_key",
+            deferrable=True,
+            initially="IMMEDIATE",
         ),
     )
 
