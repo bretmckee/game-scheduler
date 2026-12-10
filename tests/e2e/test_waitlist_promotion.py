@@ -334,9 +334,12 @@ async def test_promotion_drag_delivers_promotion_dm(
         f"(id={participant_id})"
     )
 
-    # Host promotes by passing the participant as a host-selected entry
+    # Host promotes by moving the participant into the confirmed list
     promote_data = {
-        "participants": json.dumps([{"participant_id": participant_id, "position": 1}]),
+        "participants": json.dumps({
+            "confirmed": [{"participant_id": participant_id}],
+            "waitlist": [],
+        }),
     }
     promote_response = await authenticated_admin_client.put(
         f"/api/v1/games/{game_id}", data=promote_data
@@ -346,20 +349,18 @@ async def test_promotion_drag_delivers_promotion_dm(
     )
     print(f"✓ Host promoted test user from waitlist (participant {participant_id})")
 
-    # Verify user now has HOST_ADDED position type
+    # Verify the user is now selected
     admin_db.expire_all()
     await admin_db.commit()
 
     result = await admin_db.execute(
-        text("SELECT position_type FROM game_participants WHERE id = :participant_id"),
+        text("SELECT is_selected FROM game_participants WHERE id = :participant_id"),
         {"participant_id": participant_id},
     )
     promoted_row = result.fetchone()
     assert promoted_row, f"Participant {participant_id} not found after promotion"
-    assert promoted_row[0] == int(ParticipantType.HOST_ADDED), (
-        f"Participant should be HOST_ADDED after promotion, got: {promoted_row[0]}"
-    )
-    print("✓ Participant promoted to HOST_ADDED in DB")
+    assert promoted_row[0] is True, "Participant should be selected after promotion"
+    print("✓ Participant selected in DB")
 
     # Wait for promotion DM
     promotion_dm = await main_bot_helper.wait_for_recent_dm(
@@ -397,6 +398,7 @@ async def test_leave_promotes_waitlisted_participant_sends_dm(
     main_bot_helper,
     discord_channel_id,
     discord_user_id,
+    test_user_discord_user_id,
     discord_player_a_id,
     discord_guild_id,
     synced_guild,

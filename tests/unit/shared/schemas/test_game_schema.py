@@ -26,7 +26,14 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from shared.schemas.game import GameCreateRequest, GameResponse, GameUpdateRequest
+from shared.schemas.game import (
+    ExistingParticipantItem,
+    GameCreateRequest,
+    GameResponse,
+    GameUpdateRequest,
+    MentionParticipantItem,
+    ParticipantSelection,
+)
 from shared.schemas.participant import ParticipantResponse
 from shared.utils.limits import MAX_DESCRIPTION_LENGTH, MAX_REWARD_ENTRIES, MAX_REWARD_LENGTH
 
@@ -320,3 +327,83 @@ class TestGameResponsePostAt:
             display_status="SCHEDULED",
         )
         assert response.post_at == "2026-05-31T12:00:00+00:00"
+
+
+class TestGameUpdateRequestParticipantOrder:
+    """Tests for the ordered participants payload on GameUpdateRequest."""
+
+    def test_ordered_list_keeps_item_kinds_and_order(self):
+        """A plain list parses to existing-id and mention items in submitted order."""
+        req = GameUpdateRequest(
+            participants=[
+                {"participant_id": "p-1"},
+                {"mention": "@alpha"},
+                {"participant_id": "p-2"},
+            ]
+        )
+        assert req.participants == [
+            ExistingParticipantItem(participant_id="p-1"),
+            MentionParticipantItem(mention="@alpha"),
+            ExistingParticipantItem(participant_id="p-2"),
+        ]
+
+    def test_confirmed_and_waitlist_lists_parse_to_selection(self):
+        """An object with confirmed and waitlist lists parses to ParticipantSelection."""
+        req = GameUpdateRequest(
+            participants={
+                "confirmed": [{"participant_id": "p-1"}],
+                "waitlist": [{"mention": "Placeholder"}, {"participant_id": "p-2"}],
+            }
+        )
+        assert req.participants == ParticipantSelection(
+            confirmed=[ExistingParticipantItem(participant_id="p-1")],
+            waitlist=[
+                MentionParticipantItem(mention="Placeholder"),
+                ExistingParticipantItem(participant_id="p-2"),
+            ],
+        )
+
+    def test_mention_is_trimmed(self):
+        """Surrounding whitespace is stripped from a mention."""
+        req = GameUpdateRequest(participants=[{"mention": "  @alpha  "}])
+        assert req.participants == [MentionParticipantItem(mention="@alpha")]
+
+    @pytest.mark.parametrize(
+        "item",
+        [
+            {"participant_id": "p-1", "mention": "@alpha"},
+            {"participant_id": "p-1", "position": 1},
+            {"mention": "@alpha", "position": 1},
+            {},
+            {"mention": ""},
+            {"mention": "   "},
+            {"participant_id": ""},
+        ],
+        ids=[
+            "mixed",
+            "legacy-id-with-position",
+            "legacy-mention-with-position",
+            "empty",
+            "blank-mention",
+            "whitespace-mention",
+            "blank-id",
+        ],
+    )
+    def test_invalid_item_rejected(self, item):
+        """Mixed, legacy positioned, empty, or blank items are validation errors."""
+        with pytest.raises(ValidationError):
+            GameUpdateRequest(participants=[item])
+
+    def test_selection_requires_both_lists(self):
+        """A selection payload missing the waitlist list is rejected."""
+        with pytest.raises(ValidationError):
+            GameUpdateRequest(participants={"confirmed": [{"participant_id": "p-1"}]})
+
+    def test_selection_rejects_unknown_keys(self):
+        """A selection payload with an unexpected key is rejected."""
+        with pytest.raises(ValidationError):
+            GameUpdateRequest(participants={"confirmed": [], "waitlist": [], "extra": []})
+
+    def test_participants_omitted_is_none(self):
+        """Omitting participants leaves the field None (no participant changes)."""
+        assert GameUpdateRequest().participants is None

@@ -326,11 +326,12 @@ def test_update_prefilled_upserts_self_added_participant(
     create_authenticated_client,
 ):
     """
-    Verify that including a SELF_ADDED participant in the PUT participants list
-    converts them to HOST_ADDED for HOST_SELECTED_WITH_WAITLIST games.
+    Verify that listing a SELF_ADDED participant in the PUT confirmed list selects
+    them in HOST_SELECTED_WITH_WAITLIST games.
 
-    Flow: create game → insert SELF_ADDED participant via SQL → PUT with participant_id
-    → DB shows HOST_ADDED
+    Flow: create game → insert SELF_ADDED participant via SQL → PUT with the
+    participant in ``confirmed`` → DB shows is_selected, plus the legacy HOST_ADDED
+    type the old partition still reads as selected.
     """
     test_user = _create_test_user(create_user)
     test_template = _create_waitlist_template(
@@ -359,16 +360,20 @@ def test_update_prefilled_upserts_self_added_participant(
     update_response = authenticated_client.put(
         f"/api/v1/games/{game_id}",
         data={
-            "participants": json.dumps([{"participant_id": participant_id, "position": 1}]),
+            "participants": json.dumps({
+                "confirmed": [{"participant_id": participant_id}],
+                "waitlist": [],
+            }),
         },
     )
     assert update_response.status_code == 200, f"Update error: {update_response.text}"
 
     result = admin_db_sync.execute(
-        text("SELECT position_type FROM game_participants WHERE id = :participant_id"),
+        text("SELECT position_type, is_selected FROM game_participants WHERE id = :participant_id"),
         {"participant_id": participant_id},
     ).fetchone()
     assert result is not None, "Participant not found in database"
+    assert result[1] is True, "Participant listed in confirmed must be selected"
     assert result[0] == ParticipantType.HOST_ADDED, f"Expected HOST_ADDED but got {result[0]}"
 
 

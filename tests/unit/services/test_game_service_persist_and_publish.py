@@ -198,7 +198,7 @@ async def test_persist_and_publish_creates_participant_records(
             mock_game, participants, resolved_fields, mock_channel_config
         )
 
-    mock_create.assert_called_once_with(mock_game.id, participants)
+    mock_create.assert_called_once_with(mock_game, participants)
 
 
 @pytest.mark.asyncio

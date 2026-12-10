@@ -68,6 +68,7 @@ async def test_join_notification_with_signup_instructions(
     main_bot_helper,
     discord_channel_id,
     discord_user_id,
+    test_user_discord_user_id,
     discord_guild_id,
     synced_guild,
     test_timeouts,
@@ -240,6 +241,7 @@ async def test_join_notification_without_signup_instructions(
     main_bot_helper,
     discord_channel_id,
     discord_user_id,
+    test_user_discord_user_id,
     discord_guild_id,
     synced_guild,
     test_timeouts,
@@ -477,6 +479,7 @@ async def test_join_dm_has_instructions_when_host_adds_directly_to_confirmed_hsw
     main_bot_helper,
     discord_channel_id,
     discord_user_id,
+    test_user_discord_user_id,
     discord_guild_id,
     synced_guild,
     test_timeouts,
@@ -545,7 +548,10 @@ async def test_join_dm_has_instructions_when_host_adds_directly_to_confirmed_hsw
     # Host adds the test user directly via @mention; with an empty roster and
     # max_players=4, this lands the new HOST_ADDED participant in a confirmed slot.
     add_data = {
-        "participants": json.dumps([{"mention": f"<@{discord_user_id}>", "position": 1}]),
+        "participants": json.dumps({
+            "confirmed": [{"mention": f"<@{discord_user_id}>"}],
+            "waitlist": [],
+        }),
     }
     add_response = await authenticated_admin_client.put(f"/api/v1/games/{game_id}", data=add_data)
     assert add_response.status_code == 200, f"Failed to add participant: {add_response.text}"
@@ -587,6 +593,7 @@ async def test_join_dm_says_waitlist_for_host_added_self_signup_overflow(
     discord_guild_id,
     discord_channel_id,
     discord_user_id,
+    test_user_discord_user_id,
     synced_guild,
     main_bot_helper,
     test_timeouts,
@@ -652,6 +659,7 @@ async def test_join_dm_says_waitlist_for_host_added_self_signup_overflow(
     response = await authenticated_admin_client.post("/api/v1/games", data=game_data)
     assert response.status_code == 201, f"Failed to create game: {response.text}"
     game_id = response.json()["id"]
+    placeholder_id = response.json()["participants"][0]["id"]
     print(f"\n[TEST] Created SELF_SIGNUP game {game_id} (max_players=1, Placeholder confirmed)")
 
     message_id = await wait_for_game_message_id(
@@ -663,10 +671,13 @@ async def test_join_dm_says_waitlist_for_host_added_self_signup_overflow(
         timeout=test_timeouts[TimeoutType.MESSAGE_CREATE],
     )
 
-    # Host adds the test user via @mention at a position after the
-    # placeholder's, so they land past the one confirmed slot, in overflow.
+    # Host adds the test user via @mention below the placeholder, so they land
+    # past the one confirmed slot, in overflow.
     add_data = {
-        "participants": json.dumps([{"mention": f"<@{discord_user_id}>", "position": 2}]),
+        "participants": json.dumps([
+            {"participant_id": placeholder_id},
+            {"mention": f"<@{discord_user_id}>"},
+        ]),
     }
     add_response = await authenticated_admin_client.put(f"/api/v1/games/{game_id}", data=add_data)
     assert add_response.status_code == 200, f"Failed to add participant: {add_response.text}"

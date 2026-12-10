@@ -35,12 +35,15 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.orm import selectinload
 
 from shared.cache.client import RedisClient
 from shared.cache.keys import CacheKeys
 from shared.models import GameStatus
-from shared.models.participant import ParticipantType
+from shared.models.game import GameSession
+from shared.models.participant import GameParticipant, ParticipantType
+from shared.services.game_schedules import clone_game_for_recurrence
 from shared.utils.discord_tokens import extract_bot_discord_id
 
 pytestmark = pytest.mark.integration
@@ -1493,3 +1496,81 @@ def test_clone_game_endpoint_creates_game_status_schedules(
         "COMPLETED transition must default to scheduled_at + 60 minutes when no "
         "expected_duration_minutes is set on the template or clone request"
     )
+
+
+@pytest.mark.asyncio
+async def test_recurrence_clone_copies_confirmed_rows_with_source_keys(
+    admin_db,
+    admin_db_sync,
+    create_user,
+    create_guild,
+    create_channel,
+    create_template,
+    create_game,
+):
+    """A recurring copy carries the confirmed rows' keys and selection, preserving order."""
+    # Calls the shared service directly, so no API session or Redis seeding is needed.
+    host = create_user()
+    guild = create_guild()
+    channel = create_channel(guild_id=guild["id"])
+    template = create_template(guild_id=guild["id"], channel_id=channel["id"])
+    source = create_game(
+        guild_id=guild["id"],
+        channel_id=channel["id"],
+        host_id=host["id"],
+        template_id=template["id"],
+        title="Recurring Source",
+        max_players=2,
+    )
+    host_key = -31_000_000_000_000_000
+    rows = [
+        (create_user()["id"], ParticipantType.HOST_ADDED, 1, host_key, True),
+        (create_user()["id"], ParticipantType.SELF_ADDED, 32767, 1_700_000_000_000_000, False),
+        (create_user()["id"], ParticipantType.SELF_ADDED, 32767, 1_700_000_001_000_000, False),
+    ]
+    for offset, (user_id, position_type, position, sort_key, is_selected) in enumerate(rows):
+        admin_db_sync.execute(
+            text(
+                "INSERT INTO game_participants "
+                "(id, game_session_id, user_id, position, position_type, joined_at, "
+                "sort_key, is_selected) "
+                "VALUES (gen_random_uuid(), :game_id, :user_id, :position, :position_type, "
+                ":joined_at, :sort_key, :is_selected)"
+            ),
+            {
+                "game_id": source["id"],
+                "user_id": user_id,
+                "position": position,
+                "position_type": position_type,
+                "joined_at": datetime.now(UTC) + timedelta(seconds=offset),
+                "sort_key": sort_key,
+                "is_selected": is_selected,
+            },
+        )
+    admin_db_sync.commit()
+
+    source_game = (
+        await admin_db.execute(
+            select(GameSession)
+            .where(GameSession.id == source["id"])
+            .options(selectinload(GameSession.participants).selectinload(GameParticipant.user))
+        )
+    ).scalar_one()
+
+    clone = await clone_game_for_recurrence(
+        admin_db, source_game, datetime.now(UTC) + timedelta(days=7)
+    )
+
+    copied = (
+        await admin_db.execute(
+            text(
+                "SELECT user_id, sort_key, is_selected FROM game_participants "
+                "WHERE game_session_id = :game_id ORDER BY sort_key"
+            ),
+            {"game_id": clone.id},
+        )
+    ).fetchall()
+    assert [tuple(row) for row in copied] == [
+        (rows[0][0], host_key, True),
+        (rows[1][0], 1_700_000_000_000_000, False),
+    ]

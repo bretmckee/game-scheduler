@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, text
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -73,9 +74,10 @@ from shared.services.image_storage import (
     release_image,
     store_image,
 )
-from shared.services.join_game import join_participant
+from shared.services.join_game import database_now_us, join_participant
 from shared.services.leave_game import leave_game_and_notify
 from shared.utils.games import resolve_max_players
+from shared.utils.participant_ordering import moved_rows, placement_keys
 from shared.utils.participant_sorting import (
     PartitionedParticipants,
     partition_participants,
@@ -118,6 +120,88 @@ def _game_sort_key(game: game_model.GameSession) -> tuple[int, float]:
     if game.status in descending_statuses:
         ts = -ts
     return (rank, ts)
+
+
+async def lock_game_row(db: AsyncSession, game_id: str) -> None:
+    """Serialize editor saves of one game by locking its row (SELECT ... FOR UPDATE).
+
+    Placement keys are derived from the keys read during a save, so two
+    concurrent saves must not interleave. Button joins take no lock: their keys
+    come from the database clock. The lock is held until the caller's
+    transaction ends. Does not commit.
+    """
+    await db.execute(
+        select(game_model.GameSession.id)
+        .where(game_model.GameSession.id == game_id)
+        .with_for_update()
+    )
+
+
+@dataclass
+class _PayloadRow:
+    """One row of an editor save, in submitted order."""
+
+    row: participant_model.GameParticipant | None
+    """Existing row, or None for a new typed-in row built from ``resolved``."""
+    resolved: dict[str, Any] | None
+    selected: bool | None
+    """True/False for the confirmed/waitlist list; None for a plain list."""
+    adopted: bool = False
+    """A typed mention of a user who already holds this row."""
+
+
+def _mention_payload_row(
+    resolved: dict[str, Any],
+    selected: bool | None,
+    by_discord_id: dict[str, participant_model.GameParticipant],
+) -> _PayloadRow:
+    """Return an adopted seated row for a resolved mention, or a new-row entry."""
+    seated = by_discord_id.get(resolved["discord_id"]) if resolved["type"] == "discord" else None
+    if seated is not None:
+        return _PayloadRow(seated, None, selected, adopted=True)
+    return _PayloadRow(None, resolved, selected)
+
+
+def _dedupe_payload_rows(candidates: list[_PayloadRow | None]) -> list[_PayloadRow]:
+    """Drop unknown ids and repeated rows; an adopting mention wins over an id entry."""
+    adopted_ids = {c.row.id for c in candidates if c is not None and c.adopted and c.row}
+    payload_rows: list[_PayloadRow] = []
+    listed_ids: set[str] = set()
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        row = candidate.row
+        if row is not None:
+            if row.id in listed_ids or (not candidate.adopted and row.id in adopted_ids):
+                continue
+            listed_ids.add(row.id)
+        payload_rows.append(candidate)
+    return payload_rows
+
+
+def _apply_payload_row_fields(
+    row: participant_model.GameParticipant,
+    payload_row: _PayloadRow,
+    position: int,
+    *,
+    apply_selection: bool,
+) -> None:
+    """Set origin, selection, and legacy position on a row from an editor save.
+
+    A drag never changes ``position_type``; only adopting a seated user by a
+    typed mention makes the row host-added.
+    """
+    if payload_row.adopted:
+        row.position_type = ParticipantType.HOST_ADDED
+    if apply_selection:
+        row.is_selected = bool(payload_row.selected)
+        # Legacy: the old partition treats HOST_ADDED as selected; removed once
+        # readers partition by is_selected.
+        if payload_row.selected and row.position_type == ParticipantType.SELF_ADDED:
+            row.position_type = ParticipantType.HOST_ADDED
+    # Legacy: kept for readers that still sort by position.
+    if row.position != position:
+        row.position = position
 
 
 @dataclass
@@ -299,20 +383,31 @@ class GameService:
 
     async def _create_participant_records(
         self,
-        game_id: str,
+        game: game_model.GameSession,
         valid_participants: list[dict[str, Any]],
     ) -> None:
         """
         Create participant records for pre-filled participants.
 
-        Handles both Discord users and placeholder participants, assigning
-        sequential positions starting at 1.
+        Handles both Discord users and placeholder participants. Rows are keyed
+        top to bottom from an empty list: the first at the top of the host tier,
+        the rest chained just below. In host-selected-with-waitlist games every
+        pre-filled row starts selected.
 
         Args:
-            game_id: ID of the game session
+            game: Newly flushed game session
             valid_participants: List of validated participant data dictionaries
         """
-        for position, participant_data in enumerate(valid_participants, start=1):
+        game_id = game.id
+        sort_keys: list[int] = []
+        if valid_participants:
+            sort_keys = placement_keys(
+                [None] * len(valid_participants), set(), await database_now_us(self.db)
+            )
+        is_selected = game.signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST
+        for position, (participant_data, sort_key) in enumerate(
+            zip(valid_participants, sort_keys, strict=True), start=1
+        ):
             if participant_data["type"] == "discord":
                 user = await self.participant_resolver.ensure_user_exists(
                     self.db, participant_data["discord_id"]
@@ -323,6 +418,8 @@ class GameService:
                     display_name=None,
                     position_type=ParticipantType.HOST_ADDED,
                     position=position,
+                    sort_key=sort_key,
+                    is_selected=is_selected,
                 )
             else:  # placeholder
                 participant = participant_model.GameParticipant(
@@ -331,6 +428,8 @@ class GameService:
                     display_name=participant_data["display_name"],
                     position_type=ParticipantType.HOST_ADDED,
                     position=position,
+                    sort_key=sort_key,
+                    is_selected=is_selected,
                 )
             self.db.add(participant)
 
@@ -832,7 +931,7 @@ class GameService:
         self.db.add(game)
         await self.db.flush()
 
-        await self._create_participant_records(game.id, participants)
+        await self._create_participant_records(game, participants)
 
         # Reload with participants before schedule setup to avoid lazy-load errors
         result = await self.db.execute(
@@ -1478,120 +1577,171 @@ class GameService:
                 await self.db.delete(participant)
         await self.db.flush()
 
-    def _separate_existing_and_new_participants(
-        self, participant_data_list: list[dict[str, Any]]
-    ) -> tuple[set[str], list[tuple[str, int]]]:
-        """
-        Separate existing participant IDs from new mentions.
-
-        Args:
-            participant_data_list: List of participant data dicts
-
-        Returns:
-            Tuple of (existing_participant_ids, mentions_with_positions)
-        """
-        existing_participant_ids = set()
-        mentions_with_positions = []
-
-        for participant_data in participant_data_list:
-            if participant_data.get("participant_id"):
-                existing_participant_ids.add(participant_data["participant_id"])
-            elif str(participant_data.get("mention", "")).strip():
-                mentions_with_positions.append((
-                    str(participant_data["mention"]),
-                    int(participant_data.get("position", 0)),
-                ))
-
-        return existing_participant_ids, mentions_with_positions
-
-    def _update_participant_positions(
-        self,
-        current_participants: Sequence[participant_model.GameParticipant],
-        participant_data_list: list[dict[str, Any]],
-    ) -> None:
-        """
-        Update positions for existing participants.
-
-        Args:
-            current_participants: Participants to match against, by id (any position_type)
-            participant_data_list: List of participant data dicts with positions
-        """
-        for participant_data in participant_data_list:
-            if participant_data.get("participant_id"):
-                participant_id = str(participant_data["participant_id"])
-                position = int(participant_data.get("position", 0))
-                for p in current_participants:
-                    if p.id == participant_id:
-                        p.position = position
-                        break
-
     async def _update_prefilled_participants(
         self,
         game: game_model.GameSession,
-        participant_data_list: list[dict[str, Any]],
+        participants: list[game_schemas.ParticipantOrderItem] | game_schemas.ParticipantSelection,
     ) -> None:
         """
-        Update pre-filled participants for a game.
+        Apply the editor's ordered participant list to the game.
+
+        Does not commit. Caller must commit transaction. Caller must hold the
+        game row lock (``lock_game_row``) taken before ``game.participants`` was
+        loaded.
 
         Args:
-            game: Game session
-            participant_data_list: List of participant data dicts
+            game: Game session with participants (and their users) and guild loaded
+            participants: Rows top to bottom, or confirmed and waitlist lists
 
         Raises:
             ValidationError: If @mentions cannot be resolved, or the same user's
                  mention appears twice in this submit
         """
-        # Separate existing participants (by ID) from new mentions
-        (
-            existing_participant_ids,
-            mentions_with_positions,
-        ) = self._separate_existing_and_new_participants(participant_data_list)
-
-        if game.signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST:
-            self_added_to_promote = [
-                p
-                for p in game.participants
-                if p.id in existing_participant_ids
-                and p.position_type == ParticipantType.SELF_ADDED
+        is_selection = isinstance(participants, game_schemas.ParticipantSelection)
+        if isinstance(participants, game_schemas.ParticipantSelection):
+            entries: list[tuple[game_schemas.ParticipantOrderItem, bool | None]] = [
+                *((item, True) for item in participants.confirmed),
+                *((item, False) for item in participants.waitlist),
             ]
-            for p in self_added_to_promote:
-                position = next(
-                    d["position"] for d in participant_data_list if d.get("participant_id") == p.id
-                )
-                p.position_type = ParticipantType.HOST_ADDED
-                p.position = position
+        else:
+            entries = [(item, None) for item in participants]
+        # Outside waitlist mode the two lists are just the order; selection is ignored.
+        apply_selection = (
+            is_selection and game.signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST
+        )
 
-        if game.signup_method == SignupMethod.ROLE_BASED:
-            role_matched_to_convert = [
-                p
-                for p in game.participants
-                if p.id in existing_participant_ids
-                and p.position_type == ParticipantType.ROLE_MATCHED
-            ]
-            for p in role_matched_to_convert:
-                position = next(
-                    d["position"] for d in participant_data_list if d.get("participant_id") == p.id
-                )
-                p.position_type = ParticipantType.SELF_ADDED
-                p.position = position
+        payload_rows = await self._build_payload_rows(game, entries)
+        final_keys = await self._payload_sort_keys(payload_rows)
 
-        # Note: participants omitted from participant_data_list are left untouched here.
-        # Explicit removal is a separate mechanism (removed_participant_ids /
-        # _remove_participants) -- omission from this list is not a removal request. The
-        # frontend's disturbed-prefix payload intentionally omits untouched HOST_ADDED
-        # rows (e.g. host-added waitlist entries past the confirmed prefix) on every save.
-
-        # Update positions for any participant referenced by id, regardless of position_type
-        self._update_participant_positions(game.participants, participant_data_list)
+        new_participants: list[participant_model.GameParticipant] = []
+        for position, (payload_row, sort_key) in enumerate(
+            zip(payload_rows, final_keys, strict=True), start=1
+        ):
+            row = payload_row.row
+            if row is None:
+                row = await self._new_host_added_row(game, payload_row.resolved or {}, sort_key)
+                new_participants.append(row)
+            elif row.sort_key != sort_key:
+                row.sort_key = sort_key
+            _apply_payload_row_fields(row, payload_row, position, apply_selection=apply_selection)
 
         await self.db.flush()
 
-        # Resolve and add new mentions
-        if mentions_with_positions:
-            await self._add_new_mentions(
-                game=game,
-                mentions_with_positions=mentions_with_positions,
+        # Schedule a join notification for each participant just created here --
+        # not the whole of game.participants, which may already contain other
+        # participants scheduled (and notified) on a previous edit.
+        for new_participant in new_participants:
+            if new_participant.user_id:
+                await schedule_join_notification(
+                    db=self.db,
+                    game_id=game.id,
+                    participant_id=new_participant.id,
+                    game_scheduled_at=game.scheduled_at,
+                    delay_seconds=60,
+                )
+
+    async def _build_payload_rows(
+        self,
+        game: game_model.GameSession,
+        entries: list[tuple[game_schemas.ParticipantOrderItem, bool | None]],
+    ) -> list[_PayloadRow]:
+        """
+        Match submitted items to rows, in order, before anything is mutated.
+
+        Unknown ids and repeats of an already-listed row are skipped. A mention of
+        a user who already holds a seat adopts that row; an id entry for the same
+        row is then skipped so the mention decides where it goes.
+
+        Raises:
+            ValidationError: If @mentions cannot be resolved, or the same user's
+                 mention appears twice in this submit
+        """
+        mentions = [
+            item.mention
+            for item, _ in entries
+            if isinstance(item, game_schemas.MentionParticipantItem)
+        ]
+        resolved = iter(await self._resolve_payload_mentions(game, mentions) if mentions else [])
+
+        # Rows removed earlier in this request are flushed but may still sit in
+        # the loaded collection.
+        current = [p for p in game.participants if not sa_inspect(p).was_deleted]
+        by_id = {p.id: p for p in current}
+        by_discord_id = {p.user.discord_id: p for p in current if p.user and p.user.discord_id}
+
+        candidates: list[_PayloadRow | None] = []
+        for item, selected in entries:
+            if isinstance(item, game_schemas.MentionParticipantItem):
+                candidates.append(_mention_payload_row(next(resolved), selected, by_discord_id))
+            else:
+                row = by_id.get(item.participant_id)
+                candidates.append(_PayloadRow(row, None, selected) if row is not None else None)
+        return _dedupe_payload_rows(candidates)
+
+    async def _payload_sort_keys(self, payload_rows: list[_PayloadRow]) -> list[int | None]:
+        """
+        Return the final key per payload row, re-keying only what moved.
+
+        Existing rows outside a longest increasing run of current keys are the
+        moved rows; they, adopted rows, and new rows get placement keys. A save
+        with no reorder and no new rows reads no clock and changes no key.
+        """
+        current: list[int | None] = [
+            payload_row.row.sort_key if payload_row.row is not None else None
+            for payload_row in payload_rows
+        ]
+        adopted = {i for i, payload_row in enumerate(payload_rows) if payload_row.adopted}
+        ranked = [i for i, key in enumerate(current) if key is not None and i not in adopted]
+        ranked_keys = [key for i, key in enumerate(current) if key is not None and i not in adopted]
+        to_place = adopted | {ranked[j] for j in moved_rows(ranked_keys)}
+
+        if not to_place and None not in current:
+            return current
+
+        final: list[int | None] = list(
+            placement_keys(current, to_place, await database_now_us(self.db))
+        )
+        if any(
+            payload_row.row is not None and payload_row.row.sort_key != key
+            for payload_row, key in zip(payload_rows, final, strict=True)
+        ):
+            # Shifting several rows can momentarily duplicate a key mid-flush.
+            await self.db.execute(text("SET CONSTRAINTS unique_game_sort_key DEFERRED"))
+        return final
+
+    async def _new_host_added_row(
+        self,
+        game: game_model.GameSession,
+        resolved: dict[str, Any],
+        sort_key: int | None,
+    ) -> participant_model.GameParticipant:
+        """Create, add, and attach a host-added row for a typed-in mention."""
+        if resolved["type"] == "discord":
+            user = await self.participant_resolver.ensure_user_exists(
+                self.db, resolved["discord_id"]
             )
+            row = participant_model.GameParticipant(
+                game_session_id=game.id,
+                user_id=user.id,
+                display_name=None,
+                position_type=ParticipantType.HOST_ADDED,
+                position=0,
+                sort_key=sort_key,
+            )
+        else:
+            row = participant_model.GameParticipant(
+                game_session_id=game.id,
+                user_id=None,
+                display_name=resolved["display_name"],
+                position_type=ParticipantType.HOST_ADDED,
+                position=0,
+                sort_key=sort_key,
+            )
+        self.db.add(row)
+        # Setting the FK alone does not update an already-loaded collection, so
+        # append explicitly to keep game.participants consistent for later readers.
+        game.participants.append(row)
+        return row
 
     def _within_request_duplicate_errors(
         self, resolved_participants: list[dict[str, Any]]
@@ -1604,8 +1754,8 @@ class GameService:
         IntegrityError past the route's narrow error mapping, crashing the submit
         as a bare 500 / generic "Failed to submit" banner instead of an actionable
         per-field validation error. Mentions resolving to users who already occupy
-        seats are NOT flagged here -- ``_add_new_mentions`` adopts their existing
-        row in place (converted and moved), so no second insert is ever created.
+        seats are NOT flagged here -- the editor save adopts their existing row in
+        place (converted and moved), so no second insert is ever created.
 
         Args:
             resolved_participants: Successfully resolved participant dicts from the
@@ -1634,27 +1784,16 @@ class GameService:
 
         return errors
 
-    async def _add_new_mentions(
-        self,
-        game: game_model.GameSession,
-        mentions_with_positions: list[tuple[str, int]],
-    ) -> None:
+    async def _resolve_payload_mentions(
+        self, game: game_model.GameSession, mentions: list[str]
+    ) -> list[dict[str, Any]]:
         """
-        Resolve and add new participant mentions.
-
-        Args:
-            game: Game session
-            mentions_with_positions: List of (mention, position) tuples
+        Resolve typed-in mentions, one result per mention in the same order.
 
         Raises:
-            ValidationError: If @mentions cannot be resolved, or the same user's
-                 mention appears twice in this request -- two rows for one participant
-                 violate the unique-participant constraint. A mention resolving to a
-                 user who already sits on the game is adopted in place instead
-                 (their existing row converts and moves); it is never rejected
+            ValidationError: If any mention cannot be resolved, or two mentions
+                 resolve to the same Discord user
         """
-        mentions = [mention for mention, _ in mentions_with_positions]
-
         (
             valid_participants,
             validation_errors,
@@ -1665,8 +1804,7 @@ class GameService:
 
         # A within-request duplicate is just as fatal as an unresolvable mention: without
         # this pre-check the flush would raise IntegrityError past the route's narrow
-        # error mapping, crashing the whole edit with no useful message. It runs before
-        # any mutation below, so a rejected submit leaves every seat untouched.
+        # error mapping, crashing the whole edit with no useful message.
         validation_errors.extend(self._within_request_duplicate_errors(valid_participants))
 
         if validation_errors:
@@ -1674,72 +1812,7 @@ class GameService:
                 invalid_mentions=validation_errors,
                 valid_participants=[p["original_input"] for p in valid_participants],
             )
-
-        # Rows removed earlier in this request were flushed before we got here, so the
-        # current collection reflects exactly the seats that will remain -- index them
-        # by Discord ID so a mention of a seated user adopts their row instead of
-        # duplicating it.
-        seated_by_discord_id = {
-            p.user.discord_id: p for p in game.participants if p.user and p.user.discord_id
-        }
-
-        new_participants: list[participant_model.GameParticipant] = []
-
-        # Create participant records (adopting existing seats when they are mentioned)
-        for idx, p_data in enumerate(valid_participants):
-            position = mentions_with_positions[idx][1]
-            if p_data["type"] == "discord":
-                seated_row = seated_by_discord_id.get(p_data["discord_id"])
-                if seated_row is not None:
-                    # A mention resolving to a user who already holds a seat on this game
-                    # adopts their existing row rather than inserting a second one that
-                    # would violate unique_game_participant: the host's mention moves and
-                    # converts them to HOST_ADDED at the requested position. The user
-                    # lookup and join notification below are skipped -- they obviously
-                    # exist, and were notified when they first sat down.
-                    seated_row.position_type = ParticipantType.HOST_ADDED
-                    seated_row.position = position
-                    continue
-                user = await self.participant_resolver.ensure_user_exists(
-                    self.db, p_data["discord_id"]
-                )
-                new_participant = participant_model.GameParticipant(
-                    game_session_id=game.id,
-                    user_id=user.id,
-                    display_name=None,
-                    position_type=ParticipantType.HOST_ADDED,
-                    position=position,
-                )
-            else:
-                new_participant = participant_model.GameParticipant(
-                    game_session_id=game.id,
-                    user_id=None,
-                    display_name=p_data["display_name"],
-                    position_type=ParticipantType.HOST_ADDED,
-                    position=position,
-                )
-            self.db.add(new_participant)
-            # Callers (e.g. _update_prefilled_participants) may have already
-            # loaded game.participants earlier in the request; setting the FK
-            # alone doesn't update that cached collection, so append explicitly
-            # to keep it consistent for other consumers of game.participants.
-            game.participants.append(new_participant)
-            new_participants.append(new_participant)
-
-        await self.db.flush()
-
-        # Schedule a join notification for each participant just created here --
-        # not the whole of game.participants, which may already contain other
-        # participants scheduled (and notified) on a previous edit.
-        for new_participant in new_participants:
-            if new_participant.user_id:
-                await schedule_join_notification(
-                    db=self.db,
-                    game_id=game.id,
-                    participant_id=new_participant.id,
-                    game_scheduled_at=game.scheduled_at,
-                    delay_seconds=60,
-                )
+        return valid_participants
 
     async def _update_status_schedules(
         self,
@@ -1920,6 +1993,8 @@ class GameService:
                 position=p.position,
                 position_type=p.position_type,
                 joined_at=p.joined_at,
+                sort_key=p.sort_key,
+                is_selected=p.is_selected,
             )
             for p in game.participants
         ]
@@ -2173,6 +2248,11 @@ class GameService:
         Raises:
             ValueError: If game not found or user lacks permission
         """
+        # Lock before loading so the participant keys read below cannot be
+        # changed by a concurrent save until this transaction ends.
+        if update_data.participants is not None:
+            await lock_game_row(self.db, game_id)
+
         game = await self.get_game(game_id)
         if game is None:
             msg = "Game not found"

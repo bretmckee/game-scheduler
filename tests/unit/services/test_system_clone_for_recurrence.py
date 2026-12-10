@@ -43,6 +43,8 @@ def confirmed_player():
     p.display_name = None
     p.position_type = participant_model.ParticipantType.HOST_ADDED
     p.position = 1
+    p.sort_key = -31_000_000_000_000_000
+    p.is_selected = True
     p.user = MagicMock()
     p.user.discord_id = "player-discord"
     return p
@@ -178,3 +180,58 @@ async def test_system_clone_carries_over_reminders_as_dms(game_service, source_g
     game_calls = [c[0][0] for c in add_calls if isinstance(c[0][0], game_model.GameSession)]
     assert len(game_calls) == 1
     assert game_calls[0].reminders_as_dms is True
+
+
+def _added_participants(game_service) -> list[participant_model.GameParticipant]:
+    return [
+        c[0][0]
+        for c in game_service.db.add.call_args_list
+        if isinstance(c[0][0], participant_model.GameParticipant)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_system_clone_copies_sort_key_and_selection(
+    game_service, source_game, confirmed_player
+):
+    """Copied rows keep the source key (order and tier) and selection flag."""
+    second = MagicMock(spec=participant_model.GameParticipant)
+    second.user_id = "second-uuid"
+    second.display_name = None
+    second.position_type = participant_model.ParticipantType.SELF_ADDED
+    second.position = 2
+    second.sort_key = 1_800_000_000_000_000
+    second.is_selected = False
+    second.user = MagicMock()
+    second.user.discord_id = "second-discord"
+    source_game.participants = [confirmed_player, second]
+
+    with patch.object(game_service, "_create_game_status_schedules", new=AsyncMock()):
+        await game_service._system_clone_for_recurrence(game_service.db, source_game, NEXT_AT)
+
+    copied = _added_participants(game_service)
+    assert [(p.user_id, p.sort_key, p.is_selected) for p in copied] == [
+        ("player-uuid", confirmed_player.sort_key, True),
+        ("second-uuid", second.sort_key, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_system_clone_skips_waitlisted_rows(game_service, source_game, confirmed_player):
+    """Only confirmed rows are copied; overflow rows stay behind."""
+    overflow = MagicMock(spec=participant_model.GameParticipant)
+    overflow.user_id = "overflow-uuid"
+    overflow.display_name = None
+    overflow.position_type = participant_model.ParticipantType.SELF_ADDED
+    overflow.position = 2
+    overflow.sort_key = 1_800_000_000_000_000
+    overflow.is_selected = False
+    overflow.user = MagicMock()
+    overflow.user.discord_id = "overflow-discord"
+    source_game.max_players = 1
+    source_game.participants = [confirmed_player, overflow]
+
+    with patch.object(game_service, "_create_game_status_schedules", new=AsyncMock()):
+        await game_service._system_clone_for_recurrence(game_service.db, source_game, NEXT_AT)
+
+    assert [p.user_id for p in _added_participants(game_service)] == ["player-uuid"]

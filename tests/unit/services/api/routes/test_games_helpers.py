@@ -57,7 +57,7 @@ class TestParseUpdateFormData:
         scheduled_at = "2026-01-20T18:00:00Z"
         reminder_minutes = json.dumps([60, 15])
         notify_role_ids = json.dumps(["role1", "role2"])
-        participants = json.dumps([{"type": "discord", "id": "user1"}])
+        participants = json.dumps([{"participant_id": "user1"}])
         removed_participant_ids = json.dumps(["part1", "part2"])
 
         (
@@ -79,7 +79,7 @@ class TestParseUpdateFormData:
         assert scheduled_at_dt == datetime(2026, 1, 20, 18, 0, 0, tzinfo=UTC)
         assert reminder_list == [60, 15]
         assert role_ids_list == ["role1", "role2"]
-        assert participants_list == [{"type": "discord", "id": "user1"}]
+        assert participants_list == [{"participant_id": "user1"}]
         assert removed_list == ["part1", "part2"]
 
     def test_parse_all_fields_none(self):
@@ -139,20 +139,21 @@ class TestParseUpdateFormData:
         assert participants_list == []
         assert removed_list == []
 
-    def test_parse_complex_participants(self):
-        """Parse complex participant JSON structures."""
-        participants = json.dumps([
-            {"type": "discord", "id": "123456"},
-            {"type": "placeholder", "display_name": "Guest Player"},
-        ])
+    def test_parse_confirmed_and_waitlist_participants(self):
+        """The waitlist-mode object form is passed through for the request model to validate."""
+        participants = json.dumps({
+            "confirmed": [{"participant_id": "123456"}],
+            "waitlist": [{"mention": "Guest Player"}],
+        })
 
         (_, _, _, participants_list, _, _, _) = _parse_update_form_data(
             None, None, None, participants, None
         )
 
-        assert len(participants_list) == 2
-        assert participants_list[0]["type"] == "discord"
-        assert participants_list[1]["display_name"] == "Guest Player"
+        assert participants_list == {
+            "confirmed": [{"participant_id": "123456"}],
+            "waitlist": [{"mention": "Guest Player"}],
+        }
 
 
 class TestParseUpdateFormDataPostAt:

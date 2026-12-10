@@ -26,6 +26,7 @@ endpoints in services/api/routes/games.py.  Specifically targets the error paths
 and optional form-field handling that are missing from existing tests.
 """
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -491,75 +492,60 @@ async def test_update_game_with_all_optional_form_fields(
         await cleanup_test_session(session_token)
 
 
-@pytest.mark.asyncio
-async def test_update_game_persists_self_added_participant_reposition(
-    create_user,
-    create_guild,
-    create_channel,
-    create_template,
-    seed_redis_cache,
-    api_base_url,
+def _insert_keyed_participant(
     admin_db_sync,
-):
-    """A host-repositioned SELF_ADDED participant's new position persists (Phase 2 fix)."""
-    ctx = await _setup_game_context(
-        create_user, create_guild, create_channel, create_template, seed_redis_cache
+    game_id: str,
+    user_id: str | None,
+    sort_key: int,
+    position_type: int,
+    display_name: str | None = None,
+) -> str:
+    """Insert a participant with an explicit sort_key and return its id."""
+    participant_id = str(uuid.uuid4())
+    admin_db_sync.execute(
+        text(
+            "INSERT INTO game_participants "
+            "(id, game_session_id, user_id, display_name, joined_at, "
+            "position_type, position, sort_key) "
+            "VALUES (:id, :game_session_id, :user_id, :display_name, :joined_at, "
+            ":position_type, 0, :sort_key)"
+        ),
+        {
+            "id": participant_id,
+            "game_session_id": game_id,
+            "user_id": user_id,
+            "display_name": display_name,
+            "joined_at": datetime.now(UTC),
+            "position_type": position_type,
+            "sort_key": sort_key,
+        },
     )
-    participant_user = create_user()
-    session_token, _ = await create_test_session(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
+    admin_db_sync.commit()
+    return participant_id
 
-    try:
-        async with httpx.AsyncClient(
-            base_url=api_base_url,
-            timeout=10.0,
-            cookies={"session_token": session_token},
-        ) as client:
-            game = await _create_game_via_api(client, ctx, title="Self Added Reposition Game")
 
-            participant_id = str(uuid.uuid4())
-            admin_db_sync.execute(
-                text(
-                    "INSERT INTO game_participants "
-                    "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position) "
-                    "VALUES (:id, :game_session_id, :user_id, NULL, :joined_at, "
-                    ":position_type, :position)"
-                ),
-                {
-                    "id": participant_id,
-                    "game_session_id": game["id"],
-                    "user_id": participant_user["id"],
-                    "joined_at": datetime.now(UTC),
-                    "position_type": 24000,  # SELF_ADDED
-                    "position": 32767,  # UNPOSITIONED_SENTINEL
-                },
-            )
-            admin_db_sync.commit()
-
-            response = await client.put(
-                f"/api/v1/games/{game['id']}",
-                data={
-                    "participants": json.dumps([{"participant_id": participant_id, "position": 1}]),
-                },
-            )
-
-        assert response.status_code == 200, (
-            f"Expected 200, got {response.status_code}: {response.text}"
-        )
-
-        row = admin_db_sync.execute(
-            text("SELECT position_type, position FROM game_participants WHERE id = :id"),
-            {"id": participant_id},
-        ).fetchone()
-        assert row is not None, "Participant row not found after update"
-        assert row[0] == 24000, "SELF_ADDED participant must not be promoted by a reposition"
-        assert row[1] == 1
-    finally:
-        await cleanup_test_session(session_token)
+def _ids_in_key_order(admin_db_sync, game_id: str) -> list[str]:
+    return [
+        row[0]
+        for row in admin_db_sync.execute(
+            text(
+                "SELECT id FROM game_participants WHERE game_session_id = :game_id "
+                "ORDER BY sort_key"
+            ),
+            {"game_id": game_id},
+        ).fetchall()
+    ]
 
 
 @pytest.mark.asyncio
-async def test_update_game_persists_role_matched_reposition_as_self_added(
+@pytest.mark.parametrize(
+    ("signup_method", "dragged_type"),
+    [("SELF_SIGNUP", 24000), ("ROLE_BASED", 16000)],
+    ids=["self-added", "role-matched"],
+)
+async def test_update_game_reorder_moves_row_without_retyping(
+    signup_method,
+    dragged_type,
     create_user,
     create_guild,
     create_channel,
@@ -568,16 +554,15 @@ async def test_update_game_persists_role_matched_reposition_as_self_added(
     api_base_url,
     admin_db_sync,
 ):
-    """A host-repositioned ROLE_MATCHED participant converts to SELF_ADDED (Phase 2 Task 2.5)."""
+    """Dragging a row below a later self-signup persists the order; its type is unchanged."""
     ctx = await _setup_game_context(
         create_user,
         create_guild,
         create_channel,
         create_template,
         seed_redis_cache,
-        allowed_signup_methods=["ROLE_BASED"],
+        allowed_signup_methods=[signup_method],
     )
-    participant_user = create_user()
     session_token, _ = await create_test_session(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
 
     try:
@@ -587,47 +572,219 @@ async def test_update_game_persists_role_matched_reposition_as_self_added(
             cookies={"session_token": session_token},
         ) as client:
             game = await _create_game_via_api(
-                client, ctx, title="Role Matched Reposition Game", signup_method="ROLE_BASED"
+                client, ctx, title="Reorder Game", signup_method=signup_method
             )
 
-            participant_id = str(uuid.uuid4())
-            admin_db_sync.execute(
-                text(
-                    "INSERT INTO game_participants "
-                    "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position) "
-                    "VALUES (:id, :game_session_id, :user_id, NULL, :joined_at, "
-                    ":position_type, :position)"
-                ),
-                {
-                    "id": participant_id,
-                    "game_session_id": game["id"],
-                    "user_id": participant_user["id"],
-                    "joined_at": datetime.now(UTC),
-                    "position_type": 16000,  # ROLE_MATCHED
-                    "position": 0,  # real priority-role index
-                },
+            dragged_id = _insert_keyed_participant(
+                admin_db_sync, game["id"], create_user()["id"], 1_000, dragged_type
             )
-            admin_db_sync.commit()
+            later_id = _insert_keyed_participant(
+                admin_db_sync, game["id"], create_user()["id"], 2_000, 24000
+            )
 
             response = await client.put(
                 f"/api/v1/games/{game['id']}",
                 data={
-                    "participants": json.dumps([{"participant_id": participant_id, "position": 1}]),
+                    "participants": json.dumps([
+                        {"participant_id": later_id},
+                        {"participant_id": dragged_id},
+                    ]),
                 },
             )
 
         assert response.status_code == 200, (
             f"Expected 200, got {response.status_code}: {response.text}"
         )
-
+        assert _ids_in_key_order(admin_db_sync, game["id"]) == [later_id, dragged_id]
         row = admin_db_sync.execute(
-            text("SELECT position_type, position FROM game_participants WHERE id = :id"),
-            {"id": participant_id},
+            text("SELECT position_type FROM game_participants WHERE id = :id"),
+            {"id": dragged_id},
         ).fetchone()
         assert row is not None, "Participant row not found after update"
-        assert row[0] == 24000, "ROLE_MATCHED participant must convert to SELF_ADDED on reposition"
-        assert row[1] == 1
+        assert row[0] == dragged_type, "A drag must never change position_type"
+    finally:
+        await cleanup_test_session(session_token)
+
+
+JOINER_FAKE_TOKEN = "MTQ0NDA3ODM4NjM4MDAxMzY0OA.GvmbbW.fake_token_for_mid_edit_joiner"
+JOINER_DISCORD_ID = "333333333333333333"
+
+
+@pytest.mark.asyncio
+async def test_update_game_round_trips_order_and_keeps_mid_edit_joiner_last(
+    create_user,
+    create_guild,
+    create_channel,
+    create_template,
+    seed_redis_cache,
+    api_base_url,
+    admin_db_sync,
+):
+    """Saved order equals submitted order; a joiner the editor never saw stays last.
+
+    The host loads the editor, someone joins through the button path, then the
+    host saves a reorder (dragging a seat to the bottom) plus a new typed-in
+    name. The joiner is absent from the payload, so their key is untouched and
+    they still sort below the bottom-dropped seat.
+    """
+    ctx = await _setup_game_context(
+        create_user, create_guild, create_channel, create_template, seed_redis_cache
+    )
+    joiner = create_user(discord_user_id=JOINER_DISCORD_ID)
+    await seed_redis_cache(
+        user_discord_id=JOINER_DISCORD_ID,
+        guild_discord_id=ctx["guild_discord_id"],
+        channel_discord_id=ctx["channel_discord_id"],
+    )
+    host_token, _ = await create_test_session(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
+    joiner_token, _ = await create_test_session(JOINER_FAKE_TOKEN, JOINER_DISCORD_ID)
+
+    try:
+        async with (
+            httpx.AsyncClient(
+                base_url=api_base_url, timeout=10.0, cookies={"session_token": host_token}
+            ) as host,
+            httpx.AsyncClient(
+                base_url=api_base_url, timeout=10.0, cookies={"session_token": joiner_token}
+            ) as joiner_client,
+        ):
+            create_response = await host.post(
+                "/api/v1/games",
+                data={
+                    "template_id": ctx["template_id"],
+                    "title": "Round Trip Game",
+                    "scheduled_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+                    "signup_method": "SELF_SIGNUP",
+                    "initial_participants": json.dumps(["Seat A", "Seat B"]),
+                },
+            )
+            assert create_response.status_code == 201, create_response.text
+            game = create_response.json()
+            seat_id = {p["display_name"]: p["id"] for p in game["participants"]}
+
+            join_response = await joiner_client.post(f"/api/v1/games/{game['id']}/join")
+            assert join_response.status_code == 200, join_response.text
+
+            response = await host.put(
+                f"/api/v1/games/{game['id']}",
+                data={
+                    "participants": json.dumps([
+                        {"participant_id": seat_id["Seat B"]},
+                        {"mention": "Seat C"},
+                        {"participant_id": seat_id["Seat A"]},
+                    ]),
+                },
+            )
+            assert response.status_code == 200, response.text
+
+            fetched = await host.get(f"/api/v1/games/{game['id']}")
+            assert fetched.status_code == 200, fetched.text
+
+        rows = admin_db_sync.execute(
+            text(
+                "SELECT gp.display_name, gp.user_id FROM game_participants gp "
+                "WHERE gp.game_session_id = :game_id ORDER BY gp.sort_key"
+            ),
+            {"game_id": game["id"]},
+        ).fetchall()
+        expected = ["Seat B", "Seat C", "Seat A", joiner["id"]]
+        assert [name or user_id for name, user_id in rows] == expected, rows
+
+        api_order = [p["discord_id"] or p["display_name"] for p in fetched.json()["participants"]]
+        assert api_order == ["Seat B", "Seat C", "Seat A", JOINER_DISCORD_ID], api_order
+    finally:
+        await cleanup_test_session(host_token)
+        await cleanup_test_session(joiner_token)
+
+
+@pytest.mark.asyncio
+async def test_update_game_participant_save_waits_for_game_row_lock(
+    create_user,
+    create_guild,
+    create_channel,
+    create_template,
+    seed_redis_cache,
+    api_base_url,
+    admin_db_sync,
+):
+    """A participant save blocks on the game row lock until another holder releases it.
+
+    The test holds ``SELECT ... FOR UPDATE`` on the game row in its own
+    transaction (standing in for a concurrent save), so the API save must wait.
+    """
+    ctx = await _setup_game_context(
+        create_user, create_guild, create_channel, create_template, seed_redis_cache
+    )
+    session_token, _ = await create_test_session(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
+
+    try:
+        async with httpx.AsyncClient(
+            base_url=api_base_url,
+            timeout=15.0,
+            cookies={"session_token": session_token},
+        ) as client:
+            game = await _create_game_via_api(client, ctx, title="Lock Game")
+
+            admin_db_sync.execute(
+                text("SELECT id FROM game_sessions WHERE id = :id FOR UPDATE"),
+                {"id": game["id"]},
+            )
+            save = asyncio.create_task(
+                client.put(
+                    f"/api/v1/games/{game['id']}",
+                    data={"participants": json.dumps([{"mention": "Locked Seat"}])},
+                )
+            )
+            try:
+                await asyncio.sleep(1.5)
+                assert not save.done(), "Save must wait while another transaction holds the lock"
+            finally:
+                admin_db_sync.rollback()
+            response = await save
+
+        assert response.status_code == 200, response.text
+        names = admin_db_sync.execute(
+            text("SELECT display_name FROM game_participants WHERE game_session_id = :id"),
+            {"id": game["id"]},
+        ).fetchall()
+        assert [row[0] for row in names] == ["Locked Seat"]
+    finally:
+        await cleanup_test_session(session_token)
+
+
+@pytest.mark.asyncio
+async def test_update_game_rejects_legacy_positioned_payload(
+    create_user,
+    create_guild,
+    create_channel,
+    create_template,
+    seed_redis_cache,
+    api_base_url,
+):
+    """The old {participant_id, position} item shape is a 422, not a silent reorder."""
+    ctx = await _setup_game_context(
+        create_user, create_guild, create_channel, create_template, seed_redis_cache
+    )
+    session_token, _ = await create_test_session(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
+
+    try:
+        async with httpx.AsyncClient(
+            base_url=api_base_url,
+            timeout=10.0,
+            cookies={"session_token": session_token},
+        ) as client:
+            game = await _create_game_via_api(client, ctx, title="Legacy Payload Game")
+            response = await client.put(
+                f"/api/v1/games/{game['id']}",
+                data={
+                    "participants": json.dumps([
+                        {"participant_id": str(uuid.uuid4()), "position": 1}
+                    ]),
+                },
+            )
+
+        assert response.status_code == 422, response.text
+        assert "Participants" in response.json()["detail"]
     finally:
         await cleanup_test_session(session_token)
 
@@ -711,13 +868,13 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
             )
             admin_db_sync.commit()
 
-            # Mirrors the frontend's disturbed-prefix payload: only the confirmed
-            # participant is resent; the waitlisted marker is omitted, not removed.
+            # Only the confirmed participant is resent; the waitlisted marker is
+            # omitted, not removed.
             response = await client.put(
                 f"/api/v1/games/{game['id']}",
                 data={
                     "signup_method": "SELF_SIGNUP",
-                    "participants": json.dumps([{"participant_id": confirmed_id, "position": 0}]),
+                    "participants": json.dumps([{"participant_id": confirmed_id}]),
                 },
             )
 
@@ -791,7 +948,7 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
                 f"/api/v1/games/{game['id']}",
                 data={
                     "removed_participant_ids": json.dumps([placeholder_id]),
-                    "participants": json.dumps([{"mention": "Real Player", "position": 1}]),
+                    "participants": json.dumps([{"mention": "Real Player"}]),
                 },
             )
 
@@ -801,8 +958,8 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
 
         rows = admin_db_sync.execute(
             text(
-                "SELECT id, display_name, position_type, position FROM game_participants "
-                "WHERE game_session_id = :game_id"
+                "SELECT id, display_name, position_type, position, sort_key "
+                "FROM game_participants WHERE game_session_id = :game_id"
             ),
             {"game_id": game["id"]},
         ).fetchall()
@@ -812,6 +969,7 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
         assert rows[0][1] == "Real Player"
         assert rows[0][2] == 8000  # HOST_ADDED
         assert rows[0][3] == 1
+        assert rows[0][4] is not None, "A typed-in row must be keyed"
     finally:
         await cleanup_test_session(session_token)
 
@@ -910,8 +1068,8 @@ async def test_update_game_replaces_two_entries_in_same_request(
                 data={
                     "removed_participant_ids": json.dumps([placeholder_a, placeholder_b]),
                     "participants": json.dumps([
-                        {"mention": "New Seat One", "position": 1},
-                        {"mention": "New Seat Two", "position": 2},
+                        {"mention": "New Seat One"},
+                        {"mention": "New Seat Two"},
                     ]),
                 },
             )
@@ -922,15 +1080,14 @@ async def test_update_game_replaces_two_entries_in_same_request(
 
         rows = admin_db_sync.execute(
             text(
-                "SELECT id, display_name, position FROM game_participants "
-                "WHERE game_session_id = :game_id ORDER BY position"
+                "SELECT id, display_name FROM game_participants "
+                "WHERE game_session_id = :game_id ORDER BY sort_key"
             ),
             {"game_id": game["id"]},
         ).fetchall()
 
         assert len(rows) == 2, f"Expected exactly 2 participants after replace, got: {rows}"
-        names_by_position = {row[2]: row[1] for row in rows}
-        assert names_by_position == {1: "New Seat One", 2: "New Seat Two"}, rows
+        assert [row[1] for row in rows] == ["New Seat One", "New Seat Two"], rows
     finally:
         await cleanup_test_session(session_token)
 
@@ -999,7 +1156,7 @@ async def test_update_game_mention_of_user_already_seated_adopts_existing_seat(
                     "removed_participant_ids": json.dumps([
                         participants[ALREADY_SEATED_UID_ALPHA]["id"]
                     ]),
-                    "participants": json.dumps([{"mention": "@beta", "position": 1}]),
+                    "participants": json.dumps([{"mention": "@beta"}]),
                 },
             )
 
@@ -1094,7 +1251,7 @@ async def test_update_game_replace_placeholder_with_seated_user_moves_existing_s
                 f"/api/v1/games/{game['id']}",
                 data={
                     "removed_participant_ids": json.dumps([placeholder_entry["id"]]),
-                    "participants": json.dumps([{"mention": "@beta", "position": 1}]),
+                    "participants": json.dumps([{"mention": "@beta"}]),
                 },
             )
 

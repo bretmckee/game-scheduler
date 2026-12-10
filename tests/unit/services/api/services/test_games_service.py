@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from services.api.services import games as games_service
 from services.api.services import participant_resolver as resolver_module
 from services.api.services.games import (
     DEFAULT_GAME_DURATION_MINUTES,
@@ -46,6 +47,7 @@ from shared.schemas import game as game_schemas
 from shared.schemas.auth import CurrentUser
 from shared.services.game_change_notifications import GameNotifySnapshot
 from shared.utils.games import DEFAULT_MAX_PLAYERS
+from shared.utils.participant_ordering import HOST_OFFSET_US, STEP_US
 from shared.utils.participant_sorting import partition_participants
 
 FUTURE_SCHEDULED_AT = datetime.datetime.now(UTC).replace(microsecond=0) + datetime.timedelta(
@@ -790,14 +792,31 @@ async def test_resolve_game_host_default_host_user_id_does_not_change_permission
     )
 
 
+CREATE_NOW_US = 1_800_000_000_000_000
+
+
+@pytest.fixture
+def create_now_us():
+    """Pin the database clock read when pre-filled participants are keyed."""
+    with patch.object(
+        games_service, "database_now_us", new=AsyncMock(return_value=CREATE_NOW_US)
+    ) as mock_now:
+        yield mock_now
+
+
+def _new_game(signup_method: SignupMethod = SignupMethod.SELF_SIGNUP) -> game_model.GameSession:
+    return game_model.GameSession(id=str(uuid.uuid4()), signup_method=signup_method.value)
+
+
 @pytest.mark.asyncio
 async def test_create_participant_records_with_discord_user(
     game_service,
     mock_db,
     mock_participant_resolver,
+    create_now_us,
 ):
-    """Test _create_participant_records creates Discord user participant."""
-    game_id = str(uuid.uuid4())
+    """A pre-filled Discord user is host-added and keyed at the top of the host tier."""
+    game = _new_game()
     discord_user = user_model.User(id=str(uuid.uuid4()), discord_id="123456")
 
     valid_participants = [{"type": "discord", "discord_id": "123456", "original_input": "@user1"}]
@@ -805,17 +824,19 @@ async def test_create_participant_records_with_discord_user(
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=discord_user)
     mock_db.flush = AsyncMock()
 
-    await game_service._create_participant_records(game_id, valid_participants)
+    await game_service._create_participant_records(game, valid_participants)
 
     mock_participant_resolver.ensure_user_exists.assert_called_once_with(mock_db, "123456")
     mock_db.add.assert_called_once()
     added_participant = mock_db.add.call_args[0][0]
     assert isinstance(added_participant, participant_model.GameParticipant)
-    assert added_participant.game_session_id == game_id
+    assert added_participant.game_session_id == game.id
     assert added_participant.user_id == discord_user.id
     assert added_participant.display_name is None
     assert added_participant.position_type == ParticipantType.HOST_ADDED
     assert added_participant.position == 1
+    assert added_participant.sort_key == CREATE_NOW_US - HOST_OFFSET_US
+    assert added_participant.is_selected is False
     mock_db.flush.assert_called_once()
 
 
@@ -823,9 +844,10 @@ async def test_create_participant_records_with_discord_user(
 async def test_create_participant_records_with_placeholder(
     game_service,
     mock_db,
+    create_now_us,
 ):
-    """Test _create_participant_records creates placeholder participant."""
-    game_id = str(uuid.uuid4())
+    """A pre-filled placeholder is host-added with a host-tier key."""
+    game = _new_game()
 
     valid_participants = [
         {
@@ -837,16 +859,17 @@ async def test_create_participant_records_with_placeholder(
 
     mock_db.flush = AsyncMock()
 
-    await game_service._create_participant_records(game_id, valid_participants)
+    await game_service._create_participant_records(game, valid_participants)
 
     mock_db.add.assert_called_once()
     added_participant = mock_db.add.call_args[0][0]
     assert isinstance(added_participant, participant_model.GameParticipant)
-    assert added_participant.game_session_id == game_id
+    assert added_participant.game_session_id == game.id
     assert added_participant.user_id is None
     assert added_participant.display_name == "John Doe"
     assert added_participant.position_type == ParticipantType.HOST_ADDED
     assert added_participant.position == 1
+    assert added_participant.sort_key == CREATE_NOW_US - HOST_OFFSET_US
     mock_db.flush.assert_called_once()
 
 
@@ -855,9 +878,10 @@ async def test_create_participant_records_with_mixed_participants(
     game_service,
     mock_db,
     mock_participant_resolver,
+    create_now_us,
 ):
-    """Test _create_participant_records handles mixed Discord and placeholder participants."""
-    game_id = str(uuid.uuid4())
+    """Pre-filled rows chain keys one step apart in submitted order."""
+    game = _new_game()
     discord_user1 = user_model.User(id=str(uuid.uuid4()), discord_id="111")
     discord_user2 = user_model.User(id=str(uuid.uuid4()), discord_id="222")
 
@@ -873,38 +897,61 @@ async def test_create_participant_records_with_mixed_participants(
     )
     mock_db.flush = AsyncMock()
 
-    await game_service._create_participant_records(game_id, valid_participants)
+    await game_service._create_participant_records(game, valid_participants)
 
     assert mock_participant_resolver.ensure_user_exists.call_count == 2
-    assert mock_db.add.call_count == 4
-
-    # Verify positions are sequential starting at 1
     added_participants = [call[0][0] for call in mock_db.add.call_args_list]
-    assert added_participants[0].position == 1
-    assert added_participants[0].user_id == discord_user1.id
-    assert added_participants[1].position == 2
-    assert added_participants[1].display_name == "Alice"
-    assert added_participants[2].position == 3
-    assert added_participants[2].user_id == discord_user2.id
-    assert added_participants[3].position == 4
-    assert added_participants[3].display_name == "Bob"
+    assert [p.user_id or p.display_name for p in added_participants] == [
+        discord_user1.id,
+        "Alice",
+        discord_user2.id,
+        "Bob",
+    ]
+    assert [p.position for p in added_participants] == [1, 2, 3, 4]
+    top = CREATE_NOW_US - HOST_OFFSET_US
+    assert [p.sort_key for p in added_participants] == [
+        top,
+        top + STEP_US,
+        top + 2 * STEP_US,
+        top + 3 * STEP_US,
+    ]
     mock_db.flush.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_create_participant_records_selects_prefill_in_waitlist_game(
+    game_service,
+    mock_db,
+    create_now_us,
+):
+    """In a host-selected-with-waitlist game every pre-filled row starts selected."""
+    game = _new_game(SignupMethod.HOST_SELECTED_WITH_WAITLIST)
+    valid_participants = [
+        {"type": "placeholder", "display_name": name, "original_input": name}
+        for name in ("Alice", "Bob")
+    ]
+    mock_db.flush = AsyncMock()
+
+    await game_service._create_participant_records(game, valid_participants)
+
+    added_participants = [call[0][0] for call in mock_db.add.call_args_list]
+    assert [p.is_selected for p in added_participants] == [True, True]
 
 
 @pytest.mark.asyncio
 async def test_create_participant_records_empty_list(
     game_service,
     mock_db,
+    create_now_us,
 ):
-    """Test _create_participant_records handles empty participant list."""
-    game_id = str(uuid.uuid4())
-    valid_participants = []
-
+    """No pre-fill adds nothing and reads no clock."""
+    game = _new_game()
     mock_db.flush = AsyncMock()
 
-    await game_service._create_participant_records(game_id, valid_participants)
+    await game_service._create_participant_records(game, [])
 
     mock_db.add.assert_not_called()
+    create_now_us.assert_not_awaited()
     mock_db.flush.assert_called_once()
 
 
@@ -1999,6 +2046,7 @@ async def test_create_game_with_valid_participants(
     sample_guild,
     sample_channel,
     sample_user,
+    create_now_us,
 ):
     """Test creating game resolves and delegates participant creation."""
     sample_game_data.initial_participants = ["@user1", "Placeholder"]
@@ -3936,183 +3984,6 @@ async def test_create_game_validates_signup_method_against_allowed_list(
             )
 
 
-# Tests for _separate_existing_and_new_participants
-
-
-def test_separate_existing_and_new_participants_with_existing_only(game_service):
-    """Test separation with only existing participant IDs."""
-    participant_data = [
-        {"participant_id": "id-1", "position": 1},
-        {"participant_id": "id-2", "position": 2},
-        {"participant_id": "id-3", "position": 3},
-    ]
-
-    existing_ids, mentions = game_service._separate_existing_and_new_participants(participant_data)
-
-    assert existing_ids == {"id-1", "id-2", "id-3"}
-    assert mentions == []
-
-
-def test_separate_existing_and_new_participants_with_mentions_only(game_service):
-    """Test separation with only new mentions."""
-    participant_data = [
-        {"mention": "@user1", "position": 1},
-        {"mention": "@user2", "position": 2},
-        {"mention": "placeholder", "position": 3},
-    ]
-
-    existing_ids, mentions = game_service._separate_existing_and_new_participants(participant_data)
-
-    assert existing_ids == set()
-    assert mentions == [("@user1", 1), ("@user2", 2), ("placeholder", 3)]
-
-
-def test_separate_existing_and_new_participants_mixed(game_service):
-    """Test separation with both existing IDs and new mentions."""
-    participant_data = [
-        {"participant_id": "id-1", "position": 1},
-        {"mention": "@user1", "position": 2},
-        {"participant_id": "id-2", "position": 3},
-        {"mention": "placeholder", "position": 4},
-    ]
-
-    existing_ids, mentions = game_service._separate_existing_and_new_participants(participant_data)
-
-    assert existing_ids == {"id-1", "id-2"}
-    assert mentions == [("@user1", 2), ("placeholder", 4)]
-
-
-def test_separate_existing_and_new_participants_ignores_empty_mentions(game_service):
-    """Test that empty or whitespace-only mentions are ignored."""
-    participant_data = [
-        {"participant_id": "id-1", "position": 1},
-        {"mention": "", "position": 2},
-        {"mention": "   ", "position": 3},
-        {"mention": "@user1", "position": 4},
-    ]
-
-    existing_ids, mentions = game_service._separate_existing_and_new_participants(participant_data)
-
-    assert existing_ids == {"id-1"}
-    assert mentions == [("@user1", 4)]
-
-
-def test_separate_existing_and_new_participants_uses_default_position(game_service):
-    """Test that position defaults to 0 when not provided."""
-    participant_data = [
-        {"mention": "@user1"},
-        {"mention": "@user2", "position": 5},
-    ]
-
-    existing_ids, mentions = game_service._separate_existing_and_new_participants(participant_data)
-
-    assert existing_ids == set()
-    assert mentions == [("@user1", 0), ("@user2", 5)]
-
-
-# Tests for _update_participant_positions
-
-
-def test_update_participant_positions_updates_matching_ids(game_service):
-    """Test that positions are updated for matching participant IDs."""
-    participant1 = MagicMock(id="id-1", position=0)
-    participant2 = MagicMock(id="id-2", position=0)
-    participant3 = MagicMock(id="id-3", position=0)
-    current_participants = [participant1, participant2, participant3]
-
-    participant_data = [
-        {"participant_id": "id-1", "position": 10},
-        {"participant_id": "id-2", "position": 20},
-        {"participant_id": "id-3", "position": 30},
-    ]
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 10
-    assert participant2.position == 20
-    assert participant3.position == 30
-
-
-def test_update_participant_positions_ignores_non_matching_ids(game_service):
-    """Test that positions are not changed for non-matching IDs."""
-    participant1 = MagicMock(id="id-1", position=5)
-    participant2 = MagicMock(id="id-2", position=10)
-    current_participants = [participant1, participant2]
-
-    participant_data = [
-        {"participant_id": "id-99", "position": 100},
-    ]
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 5
-    assert participant2.position == 10
-
-
-def test_update_participant_positions_ignores_mentions(game_service):
-    """Test that mention-only data (no participant_id) is ignored."""
-    participant1 = MagicMock(id="id-1", position=5)
-    participant2 = MagicMock(id="id-2", position=10)
-    current_participants = [participant1, participant2]
-
-    participant_data = [
-        {"mention": "@user1", "position": 100},
-        {"mention": "placeholder", "position": 200},
-    ]
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 5
-    assert participant2.position == 10
-
-
-def test_update_participant_positions_partial_updates(game_service):
-    """Test that only specified participants are updated."""
-    participant1 = MagicMock(id="id-1", position=5)
-    participant2 = MagicMock(id="id-2", position=10)
-    participant3 = MagicMock(id="id-3", position=15)
-    current_participants = [participant1, participant2, participant3]
-
-    participant_data = [
-        {"participant_id": "id-1", "position": 100},
-        {"participant_id": "id-3", "position": 300},
-    ]
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 100
-    assert participant2.position == 10
-    assert participant3.position == 300
-
-
-def test_update_participant_positions_uses_default_position(game_service):
-    """Test that position defaults to 0 when not provided."""
-    participant1 = MagicMock(id="id-1", position=5)
-    current_participants = [participant1]
-
-    participant_data = [
-        {"participant_id": "id-1"},
-    ]
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 0
-
-
-def test_update_participant_positions_empty_data(game_service):
-    """Test that no changes occur with empty participant data."""
-    participant1 = MagicMock(id="id-1", position=5)
-    participant2 = MagicMock(id="id-2", position=10)
-    current_participants = [participant1, participant2]
-
-    participant_data = []
-
-    game_service._update_participant_positions(current_participants, participant_data)
-
-    assert participant1.position == 5
-    assert participant2.position == 10
-
-
 # Tests for update_game helper methods
 
 
@@ -4148,12 +4019,19 @@ def test_capture_old_state(game_service):
         participants=[participant1, participant2],
     )
 
+    participant1.sort_key = 100
+    participant1.is_selected = False
+    participant2.sort_key = 200
+    participant2.is_selected = True
+
     old_max_players, old_snapshot, old_partitioned = game_service._capture_old_state(game)
 
     assert old_max_players == 2
     assert len(old_snapshot) == 2
     assert old_snapshot[0].id == "p1"
     assert old_snapshot[1].id == "p2"
+    assert [p.sort_key for p in old_snapshot] == [100, 200]
+    assert [p.is_selected for p in old_snapshot] == [False, True]
     assert len(old_partitioned.confirmed) == 2
 
 

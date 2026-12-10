@@ -30,7 +30,7 @@ import json
 import logging
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -210,7 +210,7 @@ def _parse_update_form_data(
     datetime | None,
     list[int] | None,
     list[str] | None,
-    list[dict] | None,
+    Any,
     list[str] | None,
     datetime | None,
     bool,
@@ -222,7 +222,8 @@ def _parse_update_form_data(
         scheduled_at: ISO datetime string
         reminder_minutes: JSON array of reminder minutes
         notify_role_ids: JSON array of role IDs
-        participants: JSON array of participant objects
+        participants: JSON ordered participant items (a list, or confirmed and
+            waitlist lists); returned unvalidated for GameUpdateRequest to check
         removed_participant_ids: JSON array of participant IDs to remove
         post_at: ISO datetime string for deferred announcement
         clear_post_at: Whether to clear post_at and announce immediately

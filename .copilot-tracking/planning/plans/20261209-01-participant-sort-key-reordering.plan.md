@@ -62,15 +62,15 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 3.2: Wire API join_game and bot join handler; update callers and tests
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 76-87)
 
-### [ ] Phase 4: Editor, create, and clone write sort_key; ordered request schema
+### [x] Phase 4: Editor, create, and clone write sort_key; ordered request schema
 
-- [ ] Task 4.1: Game-row lock helper and ordered-items request schema
+- [x] Task 4.1: Game-row lock helper and ordered-items request schema
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 90-101)
 
-- [ ] Task 4.2: Rewrite editor save, mention adoption, create pre-fill placement
+- [x] Task 4.2: Rewrite editor save, mention adoption, create pre-fill placement
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 102-114)
 
-- [ ] Task 4.3: Recurrence clone carries sort_key and is_selected
+- [x] Task 4.3: Recurrence clone carries sort_key and is_selected
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 115-123)
 
 ### [ ] Phase 5: Readers switch to sort_key; NOT NULL migration

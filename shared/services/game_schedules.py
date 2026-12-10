@@ -255,6 +255,10 @@ async def clone_game_for_recurrence(
                 display_name=source_participant.display_name,
                 position_type=source_participant.position_type,
                 position=position,
+                # The source key keeps order and tier; joiners on the new game
+                # key from a later clock, so they still land below.
+                sort_key=source_participant.sort_key,
+                is_selected=source_participant.is_selected,
             )
         )
     await db.flush()

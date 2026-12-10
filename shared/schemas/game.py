@@ -24,7 +24,7 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from shared.utils.limits import MAX_DESCRIPTION_LENGTH, MAX_REWARD_ENTRIES, MAX_REWARD_LENGTH
 from shared.utils.security_constants import (
@@ -140,6 +140,40 @@ class GameCreateRequest(BaseModel):
         return v
 
 
+class ExistingParticipantItem(BaseModel):
+    """An existing participant row in an ordered participants payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    participant_id: str = Field(..., min_length=1, description="Existing participant UUID")
+
+
+class MentionParticipantItem(BaseModel):
+    """A typed-in @mention or placeholder name in an ordered participants payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mention: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+        ..., description="@mention or placeholder text for a new (or adopted) seat"
+    )
+
+
+ParticipantOrderItem = ExistingParticipantItem | MentionParticipantItem
+
+
+class ParticipantSelection(BaseModel):
+    """Ordered confirmed and waitlist lists for host-selected-with-waitlist games."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed: list[ParticipantOrderItem] = Field(
+        ..., description="Host-selected participants, top to bottom"
+    )
+    waitlist: list[ParticipantOrderItem] = Field(
+        ..., description="Waitlisted participants, top to bottom"
+    )
+
+
 class GameUpdateRequest(BaseModel):
     """Update game session (all fields optional)."""
 
@@ -164,9 +198,12 @@ class GameUpdateRequest(BaseModel):
         description="Discord role IDs to mention in announcement (max 10)",
         max_length=10,
     )
-    participants: list[dict[str, str | int]] | None = Field(
+    participants: list[ParticipantOrderItem] | ParticipantSelection | None = Field(
         None,
-        description="Updated participants list with mention, position_type, and position",
+        description=(
+            "Participants in display order, top to bottom: a list, or confirmed and "
+            "waitlist lists for host-selected-with-waitlist games"
+        ),
     )
     removed_participant_ids: list[str] | None = Field(
         None,
