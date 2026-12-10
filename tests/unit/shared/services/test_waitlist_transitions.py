@@ -29,6 +29,7 @@ import pytest
 from shared.models.bot_action_queue import BotActionQueue
 from shared.models.participant import ParticipantType
 from shared.services.waitlist_transitions import detect_and_notify_transitions
+from shared.utils.participant_ordering import HOST_OFFSET_US
 from shared.utils.participant_sorting import partition_participants
 
 
@@ -44,6 +45,13 @@ def _make_participant(
     participant.position_type = position_type
     participant.position = position
     participant.joined_at = joined_at or datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    # Key and selection a real row of this type gets: host-added rows sit in the
+    # host tier and count as selected in waitlist mode.
+    host_added = position_type == ParticipantType.HOST_ADDED
+    participant.sort_key = int(participant.joined_at.timestamp() * 1_000_000) - (
+        HOST_OFFSET_US if host_added else 0
+    )
+    participant.is_selected = host_added
     return participant
 
 

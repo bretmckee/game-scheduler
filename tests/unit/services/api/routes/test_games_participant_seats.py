@@ -33,9 +33,6 @@ from services.api.routes import games as games_routes
 from shared.models.participant import ParticipantType
 
 T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
-T1 = T0.replace(hour=13)
-T2 = T0.replace(hour=14)
-T3 = T0.replace(hour=15)
 
 
 def _make_user(discord_id: str) -> types.SimpleNamespace:
@@ -47,8 +44,7 @@ def _make_participant(
     discord_id: str | None = None,
     display_name: str | None = None,
     position_type: int = ParticipantType.SELF_ADDED,
-    position: int = 32767,
-    joined_at: datetime = T0,
+    sort_key: int = 0,
 ) -> types.SimpleNamespace:
     user = None if discord_id is None else _make_user(discord_id)
     return types.SimpleNamespace(
@@ -56,9 +52,10 @@ def _make_participant(
         game_session_id="game-1",
         user_id=None if user is None else f"uuid-{participant_id}",
         display_name=display_name,
-        joined_at=joined_at,
+        joined_at=T0,
         position_type=position_type,
-        position=position,
+        sort_key=sort_key,
+        is_selected=False,
         user=user,
     )
 
@@ -188,23 +185,17 @@ class TestGetParticipantSeats:
         Names come from the primary-name resolver (username-first order).
         """
         participants = [
-            _make_participant(
-                "b", "user-b", position_type=ParticipantType.HOST_ADDED, position=1, joined_at=T2
-            ),
+            _make_participant("b", "user-b", position_type=ParticipantType.HOST_ADDED, sort_key=2),
             # Placeholder inside the confirmed prefix must not consume a seat number
             _make_participant(
                 "tbd-confirmed",
                 display_name="TBD slot",
                 position_type=ParticipantType.HOST_ADDED,
-                position=2,
-                joined_at=T2,
+                sort_key=3,
             ),
-            _make_participant("c", "user-c", joined_at=T0),
-            _make_participant(
-                "a", "user-a", position_type=ParticipantType.HOST_ADDED, position=0, joined_at=T1
-            ),
-            # Distinct join time from user-c so overflow order never depends on stability
-            _make_participant("tbd-overflow", display_name="Open Slot", joined_at=T3),
+            _make_participant("c", "user-c", sort_key=4),
+            _make_participant("a", "user-a", position_type=ParticipantType.HOST_ADDED, sort_key=1),
+            _make_participant("tbd-overflow", display_name="Open Slot", sort_key=5),
         ]
         # max_players=3 puts tbd-confirmed inside the confirmed window
         game = _make_game(participants, max_players=3)

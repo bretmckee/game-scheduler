@@ -30,6 +30,7 @@ from shared.models.bot_action_queue import BotActionQueue
 from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.services.leave_game import leave_game_and_notify
+from shared.utils.participant_ordering import HOST_OFFSET_US
 
 
 def _make_participant(
@@ -44,6 +45,13 @@ def _make_participant(
     participant.position_type = position_type
     participant.position = position
     participant.joined_at = joined_at or datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    # Key and selection a real row of this type gets: host-added rows sit in the
+    # host tier and count as selected in waitlist mode.
+    host_added = position_type == ParticipantType.HOST_ADDED
+    participant.sort_key = int(participant.joined_at.timestamp() * 1_000_000) - (
+        HOST_OFFSET_US if host_added else 0
+    )
+    participant.is_selected = host_added
     return participant
 
 

@@ -38,8 +38,10 @@ from sqlalchemy import text
 
 from shared.cache.client import RedisClient
 from shared.cache.keys import CacheKeys
+from shared.models.participant import ParticipantType
 from shared.utils.discord_tokens import extract_bot_discord_id
 from tests.shared.auth_helpers import cleanup_test_session, create_test_session
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -441,14 +443,17 @@ async def test_departed_participant_returns_null_name_and_keeps_seat_on_resave(
                 text(
                     "INSERT INTO game_participants "
                     "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position) "
-                    "VALUES (:id, :game_id, :user_id, NULL, :joined_at, 8000, 1)"
+                    "position_type, position, sort_key, is_selected) "
+                    "VALUES (:id, :game_id, :user_id, NULL, :joined_at, 8000, 1, "
+                    "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                    "- :tier_offset, :is_selected)"
                 ),
                 {
                     "id": participant_id,
                     "game_id": game_id,
                     "user_id": departed_user["id"],
                     "joined_at": datetime.now(UTC),
+                    **fixture_key_params(ParticipantType.HOST_ADDED),
                 },
             )
             admin_db_sync.commit()

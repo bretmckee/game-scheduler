@@ -195,10 +195,6 @@ def _apply_payload_row_fields(
         row.position_type = ParticipantType.HOST_ADDED
     if apply_selection:
         row.is_selected = bool(payload_row.selected)
-        # Legacy: the old partition treats HOST_ADDED as selected; removed once
-        # readers partition by is_selected.
-        if payload_row.selected and row.position_type == ParticipantType.SELF_ADDED:
-            row.position_type = ParticipantType.HOST_ADDED
     # Legacy: kept for readers that still sort by position.
     if row.position != position:
         row.position = position

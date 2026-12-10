@@ -93,6 +93,7 @@ async def test_participant_count_includes_discord_users_only(
     game.channel = channel
     game.participants = [
         participant_model.GameParticipant(
+            sort_key=1,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=user1_id,
@@ -102,6 +103,7 @@ async def test_participant_count_includes_discord_users_only(
             position=0,
         ),
         participant_model.GameParticipant(
+            sort_key=2,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=user2_id,
@@ -178,6 +180,7 @@ async def test_participant_count_includes_placeholder_participants(
     game.channel = channel
     game.participants = [
         participant_model.GameParticipant(
+            sort_key=1,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=None,
@@ -188,6 +191,7 @@ async def test_participant_count_includes_placeholder_participants(
             position=0,
         ),
         participant_model.GameParticipant(
+            sort_key=2,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=None,
@@ -198,6 +202,7 @@ async def test_participant_count_includes_placeholder_participants(
             position=1,
         ),
         participant_model.GameParticipant(
+            sort_key=3,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=None,
@@ -280,6 +285,7 @@ async def test_participant_count_includes_mixed_participants(
     game.channel = channel
     game.participants = [
         participant_model.GameParticipant(
+            sort_key=3,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=user1_id,
@@ -289,6 +295,7 @@ async def test_participant_count_includes_mixed_participants(
             position=0,
         ),
         participant_model.GameParticipant(
+            sort_key=1,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=None,
@@ -299,6 +306,7 @@ async def test_participant_count_includes_mixed_participants(
             position=0,
         ),
         participant_model.GameParticipant(
+            sort_key=4,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=user2_id,
@@ -308,6 +316,7 @@ async def test_participant_count_includes_mixed_participants(
             position=0,
         ),
         participant_model.GameParticipant(
+            sort_key=2,
             id=str(uuid.uuid4()),
             game_session_id=game_id,
             user_id=None,

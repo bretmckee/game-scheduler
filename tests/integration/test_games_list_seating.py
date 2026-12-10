@@ -44,6 +44,7 @@ from sqlalchemy import text
 
 from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
 from tests.shared.auth_helpers import cleanup_test_session, create_test_session
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -77,9 +78,11 @@ def _add_participant(
         text(
             "INSERT INTO game_participants "
             "(id, game_session_id, user_id, display_name, joined_at, "
-            "position_type, position) "
+            "position_type, position, sort_key, is_selected) "
             "VALUES (:id, :game_session_id, :user_id, NULL, :joined_at, "
-            ":position_type, :position)"
+            ":position_type, :position, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": participant_id,
@@ -88,6 +91,7 @@ def _add_participant(
             "joined_at": joined_at,
             "position_type": position_type,
             "position": position,
+            **fixture_key_params(position_type),
         },
     )
     admin_db_sync.commit()

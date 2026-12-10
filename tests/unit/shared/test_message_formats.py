@@ -365,6 +365,18 @@ def test_host_added_dropout_predicate_rejects_none_content():
     assert predicate(_DM(None)) is False
 
 
+def test_demotion_predicate_matches():
+    predicate = DMPredicates.demotion("Epic Quest")
+    assert predicate(_DM(DMFormats.waitlist_demotion("Epic Quest"))) is True
+
+
+def test_demotion_predicate_rejects_wrong_title_promotion_and_none():
+    predicate = DMPredicates.demotion("Epic Quest")
+    assert predicate(_DM(DMFormats.waitlist_demotion("Other Game"))) is False
+    assert predicate(_DM(DMFormats.promotion("Epic Quest", _UNIX))) is False
+    assert predicate(_DM(None)) is False
+
+
 # ---------------------------------------------------------------------------
 # DMFormats.recurrence_confirmation (TDD RED)
 # ---------------------------------------------------------------------------

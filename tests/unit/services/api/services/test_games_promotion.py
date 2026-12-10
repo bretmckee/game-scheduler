@@ -21,6 +21,7 @@
 
 """Tests for waitlist promotion notifications in game service."""
 
+import itertools
 import traceback
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -33,6 +34,7 @@ from shared.models.game import GameSession
 from shared.models.participant import GameParticipant, ParticipantType
 from shared.models.user import User
 from shared.schemas.game import GameUpdateRequest
+from shared.utils.participant_ordering import HOST_OFFSET_US
 from shared.utils.participant_sorting import partition_participants
 
 
@@ -65,6 +67,10 @@ def sample_game(sample_guild, sample_channel, sample_host):
     return game
 
 
+# Rows sort in the order the test creates them (placeholders in the host tier).
+_next_key = itertools.count(1)
+
+
 def create_participant(game_id: str, user_id: str, discord_id: str, joined_at: datetime):
     """Create a participant with user."""
     user = User(id=user_id, discord_id=discord_id)
@@ -76,6 +82,7 @@ def create_participant(game_id: str, user_id: str, discord_id: str, joined_at: d
         user=user,
         position_type=ParticipantType.SELF_ADDED,
         position=0,
+        sort_key=next(_next_key),
     )
 
 
@@ -90,6 +97,7 @@ def create_placeholder(game_id: str, display_name: str, joined_at: datetime):
         user=None,
         position_type=ParticipantType.HOST_ADDED,
         position=0,
+        sort_key=next(_next_key) - HOST_OFFSET_US,
     )
 
 

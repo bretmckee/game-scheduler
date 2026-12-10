@@ -516,11 +516,7 @@ async def test_deselect_clears_flag_and_leaves_type(
 async def test_select_from_waitlist_sets_flag(
     game_service, mock_db, now_us, sample_guild, sample_channel, sample_user
 ):
-    """Moving a waitlisted row into the confirmed list selects it.
-
-    Until readers partition by ``is_selected`` (Phase 5) the row is also given
-    the legacy HOST_ADDED type that the old partition treats as selected.
-    """
+    """Moving a waitlisted row into the confirmed list selects it without re-typing it."""
     game, host_one, host_two, wait_one, wait_two = _waitlist_game(
         sample_guild, sample_channel, sample_user
     )
@@ -535,7 +531,7 @@ async def test_select_from_waitlist_sets_flag(
 
     assert wait_one.is_selected is True
     assert host_two.is_selected is False
-    assert wait_one.position_type == ParticipantType.HOST_ADDED
+    assert wait_one.position_type == ParticipantType.SELF_ADDED
     assert _key_order(game) == [host_one, wait_one, host_two, wait_two]
 
 

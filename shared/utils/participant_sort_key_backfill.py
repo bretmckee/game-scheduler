@@ -21,8 +21,10 @@
 
 """One-off backfill of participant ``sort_key`` and ``is_selected`` from legacy ordering.
 
-Shared between the Alembic migration that runs it once in upgrade() and the
-tests that exercise it directly, so the two can't drift.
+Shared between the Alembic migrations that run it and the tests that exercise
+it directly, so the two can't drift. ``backfill_participant_sort_keys`` keys
+every row once; ``fill_missing_sort_keys`` later keys only rows still NULL
+(written by an older release) so it never undoes a host reorder.
 
 Each game's rows are walked in the legacy ``(position_type, position,
 joined_at, id)`` order. A row's key is its join time minus its tier offset, but
@@ -52,6 +54,17 @@ SELECT_LEGACY_PARTICIPANTS_SQL = """
            p.id, p.position_type, p.position, p.joined_at
     FROM game_participants p
     JOIN game_sessions g ON g.id = p.game_session_id
+    ORDER BY p.game_session_id
+"""
+
+SELECT_GAMES_MISSING_SORT_KEYS_SQL = """
+    SELECT p.game_session_id, g.signup_method,
+           p.id, p.position_type, p.position, p.joined_at, p.sort_key
+    FROM game_participants p
+    JOIN game_sessions g ON g.id = p.game_session_id
+    WHERE p.game_session_id IN (
+        SELECT game_session_id FROM game_participants WHERE sort_key IS NULL
+    )
     ORDER BY p.game_session_id
 """
 
@@ -95,9 +108,7 @@ def compute_sort_keys(
     uses_role_priority = SignupMethod(signup_method).uses_role_priority
     selecting = signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST
     seats_left = resolve_max_players(max_players)
-    legacy_order = sorted(
-        participants, key=lambda p: (p.position_type, p.position, p.joined_at, p.id)
-    )
+    legacy_order = sorted(participants, key=_legacy_order)
 
     result: list[BackfilledParticipant] = []
     previous_key: int | None = None
@@ -113,6 +124,58 @@ def compute_sort_keys(
             seats_left -= 1
         result.append(BackfilledParticipant(participant.id, key, is_selected))
     return result
+
+
+def compute_missing_sort_keys(
+    missing: list[LegacyParticipant],
+    taken_keys: set[int],
+    signup_method: str,
+) -> list[BackfilledParticipant]:
+    """Key rows a pre-sort_key writer left NULL, without touching keyed rows.
+
+    Missing rows are chained in legacy order from their join time minus tier
+    offset, then bumped past any key the game already holds. In waitlist-mode
+    games a HOST_ADDED row is selected, which is what its legacy type meant.
+    """
+    uses_role_priority = SignupMethod(signup_method).uses_role_priority
+    selecting = signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST
+    taken = set(taken_keys)
+
+    result: list[BackfilledParticipant] = []
+    previous_key: int | None = None
+    for participant in sorted(missing, key=_legacy_order):
+        key = _joined_us(participant.joined_at) - _tier_offset(participant, uses_role_priority)
+        if previous_key is not None and key <= previous_key:
+            key = previous_key + 1
+        while key in taken:
+            key += 1
+        taken.add(key)
+        previous_key = key
+        is_selected = selecting and participant.position_type == ParticipantType.HOST_ADDED
+        result.append(BackfilledParticipant(participant.id, key, is_selected))
+    return result
+
+
+def fill_missing_sort_keys(connection: Connection) -> None:
+    """Key every participant whose ``sort_key`` is still NULL."""
+    rows = connection.execute(text(SELECT_GAMES_MISSING_SORT_KEYS_SQL)).all()
+
+    updates: list[dict[str, object]] = []
+    for _, game_rows in groupby(rows, key=attrgetter("game_session_id")):
+        game_rows_list = list(game_rows)
+        missing = [
+            LegacyParticipant(r.id, r.position_type, r.position, r.joined_at)
+            for r in game_rows_list
+            if r.sort_key is None
+        ]
+        taken = {r.sort_key for r in game_rows_list if r.sort_key is not None}
+        updates.extend(
+            {"id": b.id, "sort_key": b.sort_key, "is_selected": b.is_selected}
+            for b in compute_missing_sort_keys(missing, taken, game_rows_list[0].signup_method)
+        )
+
+    if updates:
+        connection.execute(text(UPDATE_SORT_KEY_SQL), updates)
 
 
 def backfill_participant_sort_keys(connection: Connection) -> None:
@@ -134,6 +197,10 @@ def backfill_participant_sort_keys(connection: Connection) -> None:
 
     if updates:
         connection.execute(text(UPDATE_SORT_KEY_SQL), updates)
+
+
+def _legacy_order(participant: LegacyParticipant) -> tuple[int, int, datetime, str]:
+    return (participant.position_type, participant.position, participant.joined_at, participant.id)
 
 
 def _joined_us(joined_at: datetime) -> int:

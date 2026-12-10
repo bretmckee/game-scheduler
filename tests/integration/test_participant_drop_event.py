@@ -39,6 +39,7 @@ from sqlalchemy import text
 from services.bot.handlers.participant_drop import handle_participant_drop_due
 from shared.database import bot_engine
 from shared.models.participant import ParticipantType
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -50,8 +51,10 @@ def _insert_participant(admin_db_sync, game_id: str, user_id: str) -> str:
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": participant_id,
@@ -59,6 +62,7 @@ def _insert_participant(admin_db_sync, game_id: str, user_id: str) -> str:
             "user_id": user_id,
             "position": 1,
             "position_type": ParticipantType.HOST_ADDED,
+            **fixture_key_params(ParticipantType.HOST_ADDED),
         },
     )
     admin_db_sync.commit()

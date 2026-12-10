@@ -38,6 +38,7 @@ from sqlalchemy import text
 from shared.utils.discord_tokens import extract_bot_discord_id
 from shared.utils.limits import MAX_DESCRIPTION_LENGTH
 from tests.shared.auth_helpers import cleanup_test_session, create_test_session
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -838,9 +839,11 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
             insert_sql = text(
                 "INSERT INTO game_participants "
                 "(id, game_session_id, user_id, display_name, joined_at, "
-                "position_type, position) "
+                "position_type, position, sort_key, is_selected) "
                 "VALUES (:id, :game_session_id, :user_id, :display_name, :joined_at, "
-                ":position_type, :position)"
+                ":position_type, :position, "
+                "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                "- :tier_offset, :is_selected)"
             )
             admin_db_sync.execute(
                 insert_sql,
@@ -851,6 +854,7 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
                     "display_name": None,
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED
+                    **fixture_key_params(8000),
                     "position": 0,
                 },
             )
@@ -863,6 +867,7 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
                     "display_name": "Auto Waitlisters End",
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED, past the confirmed prefix
+                    **fixture_key_params(8000),
                     "position": 99,
                 },
             )
@@ -929,9 +934,11 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
                 text(
                     "INSERT INTO game_participants "
                     "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position) "
+                    "position_type, position, sort_key, is_selected) "
                     "VALUES (:id, :game_session_id, NULL, :display_name, :joined_at, "
-                    ":position_type, :position)"
+                    ":position_type, :position, "
+                    "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                    "- :tier_offset, :is_selected)"
                 ),
                 {
                     "id": placeholder_id,
@@ -939,6 +946,7 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
                     "display_name": "Guest Player",
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED
+                    **fixture_key_params(8000),
                     "position": 1,
                 },
             )
@@ -1048,9 +1056,11 @@ async def test_update_game_replaces_two_entries_in_same_request(
                     text(
                         "INSERT INTO game_participants "
                         "(id, game_session_id, user_id, display_name, joined_at, "
-                        "position_type, position) "
+                        "position_type, position, sort_key, is_selected) "
                         "VALUES (:id, :game_session_id, NULL, :display_name, :joined_at, "
-                        ":position_type, :position)"
+                        ":position_type, :position, "
+                        "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                        "- :tier_offset, :is_selected)"
                     ),
                     {
                         "id": pid,
@@ -1058,6 +1068,7 @@ async def test_update_game_replaces_two_entries_in_same_request(
                         "display_name": name,
                         "joined_at": datetime.now(UTC),
                         "position_type": 8000,  # HOST_ADDED
+                        **fixture_key_params(8000),
                         "position": position,
                     },
                 )

@@ -44,6 +44,7 @@ class DMType(StrEnum):
     WAITLIST_JOIN = "waitlist_join"
     REMOVAL = "removal"
     PROMOTION = "promotion"
+    DEMOTION = "demotion"
     CLONE_CONFIRMATION = "clone_confirmation"
     REWARDS_REMINDER = "rewards_reminder"
     HOST_ADDED_DROPOUT = "host_added_dropout"
@@ -796,6 +797,7 @@ class DiscordTestHelper:
             DMType.WAITLIST_JOIN: DMPredicates.join_waitlist(game_title),
             DMType.REMOVAL: DMPredicates.removal(game_title),
             DMType.PROMOTION: DMPredicates.promotion(game_title),
+            DMType.DEMOTION: DMPredicates.demotion(game_title),
             DMType.CLONE_CONFIRMATION: DMPredicates.clone_confirmation(game_title),
             DMType.REWARDS_REMINDER: DMPredicates.rewards_reminder(game_title),
             DMType.HOST_ADDED_DROPOUT: DMPredicates.host_added_dropout(game_title),

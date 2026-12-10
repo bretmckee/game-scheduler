@@ -504,8 +504,8 @@ class EventHandlers:
 
         Processes participants according to game rules:
         - Filters to only real participants (user_id IS NOT NULL)
-        - Sorts by position_type, position, then joined_at
-        - Determines active vs waitlist based on max_players
+        - Sorts by sort_key
+        - Determines active vs waitlist via partition_participants
         - Sends DM to each eligible participant
 
         Args:

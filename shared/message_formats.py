@@ -316,6 +316,27 @@ class DMPredicates:
     """Predicates for matching Discord DMs in tests."""
 
     @staticmethod
+    def demotion(game_title: str) -> Callable[[DiscordMessage], bool]:
+        """
+        Predicate to match waitlist demotion DMs.
+
+        Args:
+            game_title: Title of the game
+
+        Returns:
+            Predicate function for wait_for_dm_matching
+        """
+
+        def predicate(dm: DiscordMessage) -> bool:
+            return bool(
+                dm.content
+                and game_title in dm.content
+                and "moved you to the waitlist" in dm.content
+            )
+
+        return predicate
+
+    @staticmethod
     def promotion(game_title: str) -> Callable[[DiscordMessage], bool]:
         """
         Predicate to match promotion DMs.

@@ -2622,7 +2622,9 @@ async def test_join_game_success(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
-    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
+    joined = participant_model.GameParticipant(
+        sort_key=1, id=str(uuid.uuid4()), user_id=new_user.id
+    )
 
     with patch(
         "services.api.services.games.join_participant",
@@ -2660,6 +2662,7 @@ async def test_join_game_already_joined(
         max_players=5,
     )
     mock_participant = participant_model.GameParticipant(
+        sort_key=1,
         user_id=sample_user.id,
         game_session_id=game_id,
         position_type=ParticipantType.SELF_ADDED,
@@ -2739,7 +2742,9 @@ async def test_join_game_self_signup_succeeds_past_max_players(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
-    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
+    joined = participant_model.GameParticipant(
+        sort_key=1, id=str(uuid.uuid4()), user_id=new_user.id
+    )
 
     with patch(
         "services.api.services.games.join_participant",
@@ -2859,7 +2864,9 @@ async def test_join_game_host_selected_with_waitlist_self_join_succeeds(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
-    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
+    joined = participant_model.GameParticipant(
+        sort_key=1, id=str(uuid.uuid4()), user_id=new_user.id
+    )
 
     with patch(
         "services.api.services.games.join_participant",
@@ -2889,6 +2896,7 @@ async def test_leave_game_success(game_service, mock_db, sample_user):
     )
     mock_game.channel = mock_channel
     mock_participant = participant_model.GameParticipant(
+        sort_key=1,
         id=uuid.uuid4(),
         user_id=sample_user.id,
         position_type=ParticipantType.SELF_ADDED,
@@ -3993,6 +4001,7 @@ def test_capture_old_state(game_service):
     user2 = user_model.User(id=str(uuid.uuid4()), discord_id="user2")
 
     participant1 = participant_model.GameParticipant(
+        sort_key=1,
         id="p1",
         game_session_id="game1",
         user_id=user1.id,
@@ -4003,6 +4012,7 @@ def test_capture_old_state(game_service):
         joined_at=datetime.datetime.now(UTC),
     )
     participant2 = participant_model.GameParticipant(
+        sort_key=2,
         id="p2",
         game_session_id="game1",
         user_id=user2.id,
@@ -4040,6 +4050,7 @@ def test_capture_old_state_with_unlimited_players(game_service):
     user1 = user_model.User(id=str(uuid.uuid4()), discord_id="user1")
 
     participant1 = participant_model.GameParticipant(
+        sort_key=1,
         id="p1",
         game_session_id="game1",
         user_id=user1.id,
@@ -4301,6 +4312,7 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
     # Create old state with 2 confirmed, 1 overflow
     old_participants = [
         participant_model.GameParticipant(
+            sort_key=1,
             id="p1",
             game_session_id="game1",
             user_id=user1.id,
@@ -4309,6 +4321,7 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
+            sort_key=2,
             id="p2",
             game_session_id="game1",
             user_id=user2.id,
@@ -4317,6 +4330,7 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
+            sort_key=3,
             id="p3",
             game_session_id="game1",
             user_id=user3.id,
@@ -4357,6 +4371,7 @@ async def test_detect_and_notify_promotions_no_promotions(game_service, mock_db)
 
     old_participants = [
         participant_model.GameParticipant(
+            sort_key=1,
             id="p1",
             game_session_id="game1",
             user_id=user1.id,
@@ -4365,6 +4380,7 @@ async def test_detect_and_notify_promotions_no_promotions(game_service, mock_db)
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
+            sort_key=2,
             id="p2",
             game_session_id="game1",
             user_id=user2.id,

@@ -73,6 +73,8 @@ def mock_participant(participant_db_id, mock_game):
     participant.position_type = ParticipantType.SELF_ADDED
     participant.position = 0
     participant.joined_at = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    participant.sort_key = 1
+    participant.is_selected = False
     participant.user = MagicMock(spec=User)
     participant.user.discord_id = USER_DISCORD_ID
     mock_game.participants = [participant]
@@ -270,6 +272,8 @@ def _make_host_added_participant(participant_db_id: str, game_id: str) -> MagicM
     participant.position_type = ParticipantType.HOST_ADDED
     participant.position = 0
     participant.joined_at = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    participant.sort_key = 1
+    participant.is_selected = True
     participant.user = MagicMock(spec=User)
     participant.user.discord_id = USER_DISCORD_ID
     return participant
@@ -437,6 +441,8 @@ async def test_confirmed_leave_promotes_waitlisted_participant(game_id, particip
     waitlisted.position_type = ParticipantType.HOST_ADDED
     waitlisted.position = 1
     waitlisted.joined_at = datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC)
+    waitlisted.sort_key = 2
+    waitlisted.is_selected = True
     waitlisted.user = MagicMock(spec=User)
     waitlisted.user.discord_id = waitlisted_discord_id
 

@@ -56,6 +56,7 @@ from shared.models.signup_method import SignupMethod
 from shared.services.game_schedules import schedule_join_notification
 from tests.e2e.conftest import TimeoutType, wait_for_game_message_id
 from tests.e2e.helpers.discord import DMType
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.e2e
 
@@ -422,8 +423,10 @@ async def test_join_dm_says_waitlist_for_host_selected_with_waitlist(
     await admin_db.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": participant_id,
@@ -431,6 +434,7 @@ async def test_join_dm_says_waitlist_for_host_selected_with_waitlist(
             "user_id": real_user_id,
             "position": 5,
             "position_type": int(ParticipantType.SELF_ADDED),
+            **fixture_key_params(int(ParticipantType.SELF_ADDED)),
         },
     )
     await schedule_join_notification(

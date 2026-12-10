@@ -39,7 +39,9 @@ from shared.utils.participant_sort_key_backfill import (
     BackfilledParticipant,
     LegacyParticipant,
     backfill_participant_sort_keys,
+    compute_missing_sort_keys,
     compute_sort_keys,
+    fill_missing_sort_keys,
 )
 
 BASE = datetime(2026, 1, 1)  # naive UTC, like GameParticipant.joined_at
@@ -217,5 +219,87 @@ def test_backfill_with_no_participants_issues_no_update():
     connection.execute.return_value.all.return_value = []
 
     backfill_participant_sort_keys(connection)
+
+    assert connection.execute.call_count == 1
+
+
+def test_missing_rows_keyed_from_join_time_minus_tier():
+    result = compute_missing_sort_keys(
+        [_self("s", 40), _host("h", 30, 1)], set(), SignupMethod.SELF_SIGNUP
+    )
+
+    assert _ids(result) == ["h", "s"]
+    assert _keys(result) == [_us(30) - HOST_OFFSET_US, _us(40)]
+
+
+def test_missing_row_bumped_past_keys_the_game_already_holds():
+    taken = {_us(10), _us(10) + 1}
+
+    result = compute_missing_sort_keys([_self("s", 10)], taken, SignupMethod.SELF_SIGNUP)
+
+    assert _keys(result) == [_us(10) + 2]
+
+
+def test_missing_rows_with_same_join_time_get_distinct_increasing_keys():
+    result = compute_missing_sort_keys(
+        [_self("b", 5), _self("a", 5)], {_us(5) + 1}, SignupMethod.SELF_SIGNUP
+    )
+
+    assert _ids(result) == ["a", "b"]
+    assert _keys(result) == [_us(5), _us(5) + 2]
+
+
+def test_missing_role_row_offset_only_in_role_based_games():
+    role_based = compute_missing_sort_keys([_role("r", 0, 1)], set(), SignupMethod.ROLE_BASED)
+    self_signup = compute_missing_sort_keys([_role("r", 0, 1)], set(), SignupMethod.SELF_SIGNUP)
+
+    assert _keys(role_based) == [_us(0) - role_offset(1)]
+    assert _keys(self_signup) == [_us(0)]
+
+
+def test_missing_host_added_row_selected_only_in_waitlist_mode():
+    waitlist = compute_missing_sort_keys(
+        [_host("h", 0, 1), _self("s", 1)], set(), SignupMethod.HOST_SELECTED_WITH_WAITLIST
+    )
+    other = compute_missing_sort_keys([_host("h", 0, 1)], set(), SignupMethod.SELF_SIGNUP)
+
+    assert [r.is_selected for r in waitlist] == [True, False]
+    assert [r.is_selected for r in other] == [False]
+
+
+def _keyed_row(game_id: str, signup_method: str, p: LegacyParticipant, sort_key: int | None):
+    return SimpleNamespace(
+        game_session_id=game_id,
+        signup_method=signup_method,
+        id=p.id,
+        position_type=p.position_type,
+        position=p.position,
+        joined_at=p.joined_at,
+        sort_key=sort_key,
+    )
+
+
+def test_fill_updates_only_null_rows_avoiding_existing_keys():
+    connection = MagicMock()
+    connection.execute.return_value.all.return_value = [
+        _keyed_row("g1", SignupMethod.SELF_SIGNUP, _self("kept", 0), _us(20)),
+        _keyed_row("g1", SignupMethod.SELF_SIGNUP, _self("null", 20), None),
+        _keyed_row("g2", SignupMethod.SELF_SIGNUP, _self("other", 20), None),
+    ]
+
+    fill_missing_sort_keys(connection)
+
+    assert connection.execute.call_count == 2
+    assert connection.execute.call_args_list[1].args[1] == [
+        {"id": "null", "sort_key": _us(20) + 1, "is_selected": False},
+        {"id": "other", "sort_key": _us(20), "is_selected": False},
+    ]
+
+
+def test_fill_with_no_null_rows_issues_no_update():
+    connection = MagicMock()
+    connection.execute.return_value.all.return_value = []
+
+    fill_missing_sort_keys(connection)
 
     assert connection.execute.call_count == 1

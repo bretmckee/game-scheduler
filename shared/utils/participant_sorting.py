@@ -24,7 +24,6 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.games import DEFAULT_MAX_PLAYERS
 
@@ -40,18 +39,18 @@ class PartitionedParticipants:
     for placeholders, ensuring consistent behavior across bot formatters, API
     services, and notification logic.
 
-    Participants are sorted by (position_type, position, joined_at) before
-    partitioning into confirmed/overflow groups based on max_players.
+    Participants are sorted by sort_key before partitioning into confirmed and
+    overflow groups based on max_players (and is_selected in waitlist mode).
     """
 
     all_sorted: list["GameParticipant"]
-    """All participants sorted by (position_type, position, joined_at)"""
+    """All participants sorted by sort_key"""
 
     confirmed: list["GameParticipant"]
-    """Participants in confirmed slots (0 to max_players-1)"""
+    """Participants in confirmed slots, in key order"""
 
     overflow: list["GameParticipant"]
-    """Participants in overflow/waitlist (max_players onwards)"""
+    """Participants in overflow/waitlist, in key order"""
 
     confirmed_real_user_ids: set[str]
     """Discord IDs of confirmed participants with user accounts"""
@@ -98,49 +97,34 @@ class PartitionedParticipants:
         }
 
 
-def resolve_role_position(
-    user_role_ids: list[str], priority_role_ids: list[str]
-) -> tuple[int, int]:
-    """Determine position_type and position for a joining user based on role priority.
+def resolve_role_position(user_role_ids: list[str], priority_role_ids: list[str]) -> int | None:
+    """Return the index of the user's highest-priority role, or None.
 
-    Checks priority_role_ids in order and returns the index of the first match.
-    Returns SELF_ADDED when there is no match or when priority_role_ids is empty.
+    Checks priority_role_ids in order and returns the index of the first role
+    the user holds (0 = highest priority).
 
     Args:
         user_role_ids: Role IDs the user holds in the guild
         priority_role_ids: Ordered list of priority role IDs from the game template
 
     Returns:
-        (ROLE_MATCHED, index) on a match, (SELF_ADDED, UNPOSITIONED_SENTINEL) otherwise
+        Index into priority_role_ids of the first match, or None when the user
+        holds none of them (or the list is empty)
     """
     user_role_set = set(user_role_ids)
     for index, role_id in enumerate(priority_role_ids):
         if role_id in user_role_set:
-            return (ParticipantType.ROLE_MATCHED, index)
-    return (ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL)
+            return index
+    return None
 
 
 def sort_participants(participants: list["GameParticipant"]) -> list["GameParticipant"]:
-    """Sort participants by position_type, position, and join time.
+    """Return participants in display order (ascending sort_key).
 
-    Uses a three-tuple sort key for consistent ordering:
-    1. position_type (8000=host-added, 24000=self-added) - determines priority class
-    2. position - relative position within the priority class
-    3. joined_at - tie-breaker for participants with same position_type and position
-
-    This eliminates the need for NULL checking and two-list merging.
-
-    Args:
-        participants: List of GameParticipant models to sort
-
-    Returns:
-        Sorted list with host-added participants first (by position),
-        followed by self-added participants (by position, then join time)
+    The key already encodes tier (host, priority role, self-signup) and every
+    host reorder, so no other field takes part in ordering.
     """
-    return sorted(
-        participants,
-        key=lambda p: (p.position_type, p.position, p.joined_at),
-    )
+    return sorted(participants, key=lambda p: p.sort_key)
 
 
 def partition_participants(
@@ -172,10 +156,10 @@ def partition_participants(
     sorted_all = sort_participants(participants)
 
     if signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST:
-        host_added = [p for p in sorted_all if p.position_type == ParticipantType.HOST_ADDED]
-        other = [p for p in sorted_all if p.position_type != ParticipantType.HOST_ADDED]
-        confirmed = host_added[:max_players]
-        overflow = host_added[max_players:] + other
+        # Selection, not origin, confirms a row; everyone else waits in key order.
+        confirmed = [p for p in sorted_all if p.is_selected][:max_players]
+        confirmed_rows = {id(p) for p in confirmed}
+        overflow = [p for p in sorted_all if id(p) not in confirmed_rows]
     else:
         confirmed = sorted_all[:max_players]
         overflow = sorted_all[max_players:]

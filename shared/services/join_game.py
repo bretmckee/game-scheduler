@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from shared.models.game import GameSession
-from shared.models.participant import GameParticipant, ParticipantType
+from shared.models.participant import UNPOSITIONED_SENTINEL, GameParticipant, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.models.user import User
 from shared.services import waitlist_transitions
@@ -98,8 +98,12 @@ async def join_participant(
     )
 
     priority_role_ids = (game.template.signup_priority_role_ids or []) if game.template else []
-    position_type, position = resolve_role_position(list(user_role_ids), priority_role_ids)
-    role_index = position if position_type == ParticipantType.ROLE_MATCHED else None
+    role_index = resolve_role_position(list(user_role_ids), priority_role_ids)
+    # Legacy position fields stay written until the position column is dropped.
+    if role_index is None:
+        position_type, position = ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL
+    else:
+        position_type, position = ParticipantType.ROLE_MATCHED, role_index
     sort_key = join_key(
         await database_now_us(db),
         role_index,

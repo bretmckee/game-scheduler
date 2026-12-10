@@ -22,7 +22,10 @@
 """E2E tests for ROLE_BASED signup method join path.
 
 Verifies that role priority is resolved at join time and stored in
-position_type / position on the participant row.  Uses the API join path only.
+position_type / position on the participant row, and that a higher-priority
+joiner bumps the last confirmed player, who is sent a demotion DM.  Uses the
+API join path (bots cannot press Discord buttons; the bot button path shares
+the same join function and is covered by tests/integration/test_button_handler.py).
 
 Requires two roles in DISCORD_GUILD_A_ID:
   DISCORD_TEST_ROLE_A_ID  — held by Admin Bot A
@@ -41,6 +44,9 @@ from sqlalchemy import text
 from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.models.template import GameTemplate
+from tests.e2e.conftest import TimeoutType, wait_for_game_message_id
+from tests.e2e.helpers.discord import DMType
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.e2e
 
@@ -224,6 +230,101 @@ async def test_role_based_join_stores_correct_position(
 
     finally:
         # Clean up game sessions and template created by this test case
+        await admin_db.execute(
+            text("DELETE FROM game_sessions WHERE template_id = :id"),
+            {"id": template_id},
+        )
+        await admin_db.execute(
+            text("DELETE FROM game_templates WHERE id = :id"),
+            {"id": template_id},
+        )
+        await admin_db.commit()
+
+
+@pytest.mark.timeout(240)
+@pytest.mark.asyncio
+async def test_role_joiner_bumps_last_confirmed_player_with_demotion_dm(
+    authenticated_admin_client,
+    admin_db,
+    main_bot_helper,
+    discord_guild_id,
+    discord_user_id,
+    synced_guild,
+    role_a_id,
+    test_timeouts,
+    test_user_discord_user_id,
+):
+    """A priority-role joiner sorts above a self-signup, bumping them to the waitlist.
+
+    The main test user holds the only seat as a self-signup; Admin Bot A, who
+    holds the top priority role, joins a full ROLE_BASED game and takes the seat.
+    """
+    template_id = await _create_role_based_template(admin_db, discord_guild_id, [role_a_id])
+    game_title = f"E2E Role Bump {uuid.uuid4().hex[:8]}"
+
+    try:
+        create_resp = await authenticated_admin_client.post(
+            "/api/v1/games",
+            data={
+                "template_id": template_id,
+                "title": game_title,
+                "scheduled_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+                "signup_method": SignupMethod.ROLE_BASED.value,
+                "max_players": "1",
+            },
+        )
+        assert create_resp.status_code == 201, f"Failed to create game: {create_resp.text}"
+        game_id = create_resp.json()["id"]
+        await wait_for_game_message_id(
+            admin_db, game_id, timeout=test_timeouts[TimeoutType.DB_WRITE]
+        )
+
+        seated_id = str(uuid.uuid4())
+        await admin_db.execute(
+            text(
+                "INSERT INTO game_participants "
+                "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+                "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+                "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                "- :tier_offset, :is_selected)"
+            ),
+            {
+                "id": seated_id,
+                "game_id": game_id,
+                "user_id": test_user_discord_user_id.id,
+                "position": UNPOSITIONED_SENTINEL,
+                "position_type": int(ParticipantType.SELF_ADDED),
+                **fixture_key_params(ParticipantType.SELF_ADDED),
+            },
+        )
+        await admin_db.commit()
+
+        join_resp = await authenticated_admin_client.post(f"/api/v1/games/{game_id}/join")
+        assert join_resp.status_code == 200, f"Failed to join game: {join_resp.text}"
+        joiner_id = join_resp.json()["id"]
+
+        admin_db.expire_all()
+        result = await admin_db.execute(
+            text(
+                "SELECT id FROM game_participants WHERE game_session_id = :game_id "
+                "ORDER BY sort_key"
+            ),
+            {"game_id": game_id},
+        )
+        assert [row[0] for row in result.fetchall()] == [joiner_id, seated_id], (
+            "Role joiner should sort above the earlier self-signup"
+        )
+
+        demotion_dm = await main_bot_helper.wait_for_recent_dm(
+            user_id=discord_user_id,
+            game_title=game_title,
+            dm_type=DMType.DEMOTION,
+            timeout=test_timeouts[TimeoutType.DM_IMMEDIATE],
+        )
+        assert demotion_dm is not None, f"Bumped player should get a demotion DM for {game_title}"
+        assert game_title in demotion_dm.content
+
+    finally:
         await admin_db.execute(
             text("DELETE FROM game_sessions WHERE template_id = :id"),
             {"id": template_id},

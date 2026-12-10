@@ -38,6 +38,7 @@ from sqlalchemy import text
 from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.discord_tokens import extract_bot_discord_id
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -255,8 +256,11 @@ def _insert_user_participant(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, joined_at) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, :joined_at)"
+            "(id, game_session_id, user_id, position, position_type, joined_at, "
+            "sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, :joined_at, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": participant_id,
@@ -264,6 +268,7 @@ def _insert_user_participant(
             "user_id": user_id,
             "position": position,
             "position_type": position_type,
+            **fixture_key_params(position_type),
             "joined_at": datetime.now(UTC),
         },
     )
@@ -316,7 +321,7 @@ def test_host_selected_with_waitlist_signup_method_db_roundtrip(
     assert result[0] == SignupMethod.HOST_SELECTED_WITH_WAITLIST.value
 
 
-def test_update_prefilled_upserts_self_added_participant(
+def test_update_prefilled_selects_self_added_participant(
     admin_db_sync,
     create_user,
     create_guild,
@@ -327,11 +332,10 @@ def test_update_prefilled_upserts_self_added_participant(
 ):
     """
     Verify that listing a SELF_ADDED participant in the PUT confirmed list selects
-    them in HOST_SELECTED_WITH_WAITLIST games.
+    them in HOST_SELECTED_WITH_WAITLIST games without changing how they were added.
 
     Flow: create game → insert SELF_ADDED participant via SQL → PUT with the
-    participant in ``confirmed`` → DB shows is_selected, plus the legacy HOST_ADDED
-    type the old partition still reads as selected.
+    participant in ``confirmed`` → DB shows is_selected and the type is still SELF_ADDED.
     """
     test_user = _create_test_user(create_user)
     test_template = _create_waitlist_template(
@@ -374,7 +378,7 @@ def test_update_prefilled_upserts_self_added_participant(
     ).fetchone()
     assert result is not None, "Participant not found in database"
     assert result[1] is True, "Participant listed in confirmed must be selected"
-    assert result[0] == ParticipantType.HOST_ADDED, f"Expected HOST_ADDED but got {result[0]}"
+    assert result[0] == ParticipantType.SELF_ADDED, f"Expected SELF_ADDED but got {result[0]}"
 
 
 def test_demotion_notification_published_when_participant_demoted(

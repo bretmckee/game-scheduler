@@ -21,13 +21,16 @@
 
 """Integration tests for the participant sort_key migration and its backfill.
 
-The migration (alembic/versions/e9c49444a069_add_participant_sort_key.py) runs
-the backfill once, against whatever data exists at upgrade time; by the time
-these tests run it has already executed against an empty table. These tests
-seed legacy-format rows (sort_key NULL) and run the same backfill function the
-migration calls (imported, not copy-pasted) against real Postgres.
+The migrations (alembic/versions/e9c49444a069_add_participant_sort_key.py and
+a61c54f6377d_participant_sort_key_not_null.py) run the backfill against whatever
+data exists at upgrade time; by the time these tests run they have already
+executed against an empty table. These tests seed legacy-format rows and run
+the same functions the migrations call (imported, not copy-pasted) against real
+Postgres. sort_key is NOT NULL at head, so legacy rows get throwaway placeholder
+keys that the full backfill overwrites.
 """
 
+import itertools
 import uuid
 from datetime import datetime, timedelta
 
@@ -38,12 +41,19 @@ from sqlalchemy.exc import IntegrityError
 from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.participant_ordering import HOST_OFFSET_US, role_offset
-from shared.utils.participant_sort_key_backfill import backfill_participant_sort_keys
+from shared.utils.participant_sort_key_backfill import (
+    backfill_participant_sort_keys,
+    fill_missing_sort_keys,
+)
 
 pytestmark = pytest.mark.integration
 
 BASE = datetime(2026, 1, 1)  # naive UTC, like GameParticipant.joined_at
 BASE_US = 1_767_225_600_000_000
+
+
+# Small, distinct, and far from any computed key, so they never collide with one.
+_placeholder_keys = itertools.count(1)
 
 
 def _us(seconds: int) -> int:
@@ -79,8 +89,9 @@ def _insert_legacy(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, display_name, joined_at, position_type, position) "
-            "VALUES (:id, :game_id, :name, :joined_at, :position_type, :position)"
+            "(id, game_session_id, display_name, joined_at, position_type, position, "
+            "sort_key) "
+            "VALUES (:id, :game_id, :name, :joined_at, :position_type, :position, :sort_key)"
         ),
         {
             "id": str(uuid.uuid4()),
@@ -89,6 +100,7 @@ def _insert_legacy(
             "joined_at": BASE + timedelta(seconds=seconds),
             "position_type": position_type,
             "position": position,
+            "sort_key": next(_placeholder_keys),
         },
     )
     admin_db_sync.commit()
@@ -260,3 +272,58 @@ def test_duplicate_key_fails_at_commit_when_deferred(admin_db_sync, make_game):
     admin_db_sync.rollback()
 
     assert [k for _, k, _ in _by_sort_key(admin_db_sync, game_id)] == [_us(0), _us(1)]
+
+
+def test_sort_key_is_not_null(admin_db_sync):
+    nullable = admin_db_sync.execute(
+        text(
+            "SELECT is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'game_participants' AND column_name = 'sort_key'"
+        )
+    ).scalar_one()
+
+    assert nullable == "NO"
+
+
+def test_fill_keys_only_null_rows_and_keeps_existing_keys(admin_db_sync, make_game):
+    """Rows an older release left unkeyed are keyed around the game's existing keys.
+
+    NOT NULL is dropped inside a transaction that is rolled back, so the schema
+    and rows are untouched for every other test.
+    """
+    game_id = make_game(SignupMethod.HOST_SELECTED_WITH_WAITLIST)
+    kept_key = _us(20) - HOST_OFFSET_US
+    insert = text(
+        "INSERT INTO game_participants "
+        "(id, game_session_id, display_name, joined_at, position_type, position, sort_key) "
+        "VALUES (:id, :game_id, :name, :joined_at, :position_type, :position, :sort_key)"
+    )
+
+    def row(name: str, position_type: int, seconds: int, sort_key: int | None) -> dict:
+        return {
+            "id": str(uuid.uuid4()),
+            "game_id": game_id,
+            "name": name,
+            "joined_at": BASE + timedelta(seconds=seconds),
+            "position_type": position_type,
+            "position": 1,
+            "sort_key": sort_key,
+        }
+
+    try:
+        admin_db_sync.execute(
+            text("ALTER TABLE game_participants ALTER COLUMN sort_key DROP NOT NULL")
+        )
+        admin_db_sync.execute(insert, row("reordered", ParticipantType.HOST_ADDED, 0, kept_key))
+        admin_db_sync.execute(insert, row("old-host", ParticipantType.HOST_ADDED, 20, None))
+        admin_db_sync.execute(insert, row("old-joiner", ParticipantType.SELF_ADDED, 30, None))
+
+        fill_missing_sort_keys(admin_db_sync.connection())
+
+        assert _by_sort_key(admin_db_sync, game_id) == [
+            ("reordered", kept_key, False),
+            ("old-host", kept_key + 1, True),
+            ("old-joiner", _us(30), False),
+        ]
+    finally:
+        admin_db_sync.rollback()

@@ -73,12 +73,12 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 4.3: Recurrence clone carries sort_key and is_selected
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 115-123)
 
-### [ ] Phase 5: Readers switch to sort_key; NOT NULL migration
+### [x] Phase 5: Readers switch to sort_key; NOT NULL migration
 
-- [ ] Task 5.1: sort_participants/partition_participants by key and selection; relationship order_by; all unit/integration/e2e fixtures supply sort_key
+- [x] Task 5.1: sort_participants/partition_participants by key and selection; relationship order_by; all unit/integration/e2e fixtures supply sort_key
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 126-138)
 
-- [ ] Task 5.2: Migration 2 (NOT NULL), model tightening, new e2e tests
+- [x] Task 5.2: Migration 2 (NOT NULL), model tightening, new e2e tests
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 139-149)
 
 ### [ ] Phase 6: Remove position and sentinel; stale text and responses

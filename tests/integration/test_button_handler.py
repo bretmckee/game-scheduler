@@ -41,6 +41,7 @@ from shared.database import BotAsyncSessionLocal, bot_engine
 from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.status_transitions import GameStatus
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -148,8 +149,10 @@ async def test_leave_game_custom_id_removes_participant(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": participant_id,
@@ -157,6 +160,7 @@ async def test_leave_game_custom_id_removes_participant(
             "user_id": player["id"],
             "position": 1,
             "position_type": 1,
+            **fixture_key_params(1),
         },
     )
     admin_db_sync.commit()

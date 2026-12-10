@@ -45,6 +45,7 @@ from shared.models.game import GameSession
 from shared.models.participant import GameParticipant, ParticipantType
 from shared.services.game_schedules import clone_game_for_recurrence
 from shared.utils.discord_tokens import extract_bot_discord_id
+from tests.shared.participant_keys import fixture_key_params
 
 pytestmark = pytest.mark.integration
 
@@ -377,8 +378,10 @@ def test_clone_game_endpoint_yes_carryover_copies_new_game_participants(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": "test-participant-uuid-clone",
@@ -386,6 +389,7 @@ def test_clone_game_endpoint_yes_carryover_copies_new_game_participants(
             "user_id": participant_user["id"],
             "position": 1,
             "position_type": ParticipantType.HOST_ADDED,
+            **fixture_key_params(ParticipantType.HOST_ADDED),
         },
     )
     admin_db_sync.commit()
@@ -458,8 +462,10 @@ def test_clone_game_endpoint_yes_with_deadline_creates_action_and_notification_s
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": "test-participant-uuid-deadline",
@@ -467,6 +473,7 @@ def test_clone_game_endpoint_yes_with_deadline_creates_action_and_notification_s
             "user_id": participant_user["id"],
             "position": 1,
             "position_type": ParticipantType.HOST_ADDED,
+            **fixture_key_params(ParticipantType.HOST_ADDED),
         },
     )
     admin_db_sync.commit()
@@ -1009,8 +1016,10 @@ def test_clone_game_endpoint_submitted_roster_drops_one_adds_one_with_deadline_c
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": "test-participant-uuid-dropped",
@@ -1018,13 +1027,16 @@ def test_clone_game_endpoint_submitted_roster_drops_one_adds_one_with_deadline_c
             "user_id": dropped_user["id"],
             "position": 1,
             "position_type": ParticipantType.HOST_ADDED,
+            **fixture_key_params(ParticipantType.HOST_ADDED),
         },
     )
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+            "- :tier_offset, :is_selected)"
         ),
         {
             "id": "test-participant-uuid-kept",
@@ -1032,6 +1044,7 @@ def test_clone_game_endpoint_submitted_roster_drops_one_adds_one_with_deadline_c
             "user_id": kept_user["id"],
             "position": 2,
             "position_type": ParticipantType.HOST_ADDED,
+            **fixture_key_params(ParticipantType.HOST_ADDED),
         },
     )
     admin_db_sync.commit()
@@ -1208,8 +1221,10 @@ def test_clone_game_endpoint_waitlist_carryover_with_real_overflow_partition(
         admin_db_sync.execute(
             text(
                 "INSERT INTO game_participants "
-                "(id, game_session_id, user_id, position, position_type) "
-                "VALUES (:id, :game_id, :user_id, :position, :position_type)"
+                "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
+                "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+                "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
+                "- :tier_offset, :is_selected)"
             ),
             {
                 "id": f"test-participant-overflow-{i}",
@@ -1217,6 +1232,7 @@ def test_clone_game_endpoint_waitlist_carryover_with_real_overflow_partition(
                 "user_id": user["id"],
                 "position": i,
                 "position_type": ParticipantType.HOST_ADDED,
+                **fixture_key_params(ParticipantType.HOST_ADDED),
             },
         )
         _seed_guild_member(env["guild_discord_id"], user["discord_id"])

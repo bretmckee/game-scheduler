@@ -92,7 +92,7 @@ class GameParticipant(Base):
     )
     # Single ordering key (epoch microseconds minus a tier offset; ascending =
     # higher in the list). See shared.utils.participant_ordering.
-    sort_key: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sort_key: Mapped[int] = mapped_column(BigInteger, nullable=False)
     # Waitlist-mode selection, independent of how the participant was added.
     is_selected: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
