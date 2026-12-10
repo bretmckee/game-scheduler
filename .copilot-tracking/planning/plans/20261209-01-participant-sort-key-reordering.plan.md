@@ -38,12 +38,12 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 
 ## Implementation Checklist
 
-### [ ] Phase 1: Foundations (additive, no behaviour change)
+### [x] Phase 1: Foundations (additive, no behaviour change)
 
-- [ ] Task 1.1: Public MAX_PRIORITY_ROLES and SignupMethod.uses_role_priority (stub, xfail tests, implement)
+- [x] Task 1.1: Public MAX_PRIORITY_ROLES and SignupMethod.uses_role_priority (stub, xfail tests, implement)
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 15-26)
 
-- [ ] Task 1.2: Pure ordering helper module shared/utils/participant_ordering.py (stub, xfail tests, implement)
+- [x] Task 1.2: Pure ordering helper module shared/utils/participant_ordering.py (stub, xfail tests, implement)
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 27-37)
 
 ### [ ] Phase 2: Additive migration, model columns, backfill

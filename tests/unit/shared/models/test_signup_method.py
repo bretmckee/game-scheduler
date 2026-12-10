@@ -21,6 +21,8 @@
 
 """Tests for SignupMethod enum."""
 
+import pytest
+
 from shared.models.signup_method import SignupMethod
 
 
@@ -94,3 +96,14 @@ def test_role_based_signup_method():
     assert SignupMethod.ROLE_BASED == "ROLE_BASED"
     assert "role" in SignupMethod.ROLE_BASED.display_name.lower()
     assert len(SignupMethod.ROLE_BASED.description) > 0
+
+
+@pytest.mark.parametrize("method", list(SignupMethod))
+def test_every_signup_method_declares_role_priority(method: SignupMethod) -> None:
+    """Each member must declare a bool, so a new member without an entry fails here."""
+    assert isinstance(method.uses_role_priority, bool)
+
+
+def test_only_role_based_uses_role_priority() -> None:
+    """Role offsets apply to ROLE_BASED games and to no other signup method."""
+    assert {m for m in SignupMethod if m.uses_role_priority} == {SignupMethod.ROLE_BASED}

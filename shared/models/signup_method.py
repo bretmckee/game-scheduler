@@ -55,3 +55,14 @@ class SignupMethod(StrEnum):
             "ROLE_BASED": "Players are prioritised by Discord role when the game fills up",
         }
         return description_map[self.value]
+
+    @property
+    def uses_role_priority(self) -> bool:
+        """Whether joiners are ranked by priority role ahead of plain self-signups."""
+        role_priority_map = {
+            "SELF_SIGNUP": False,
+            "HOST_SELECTED": False,
+            "HOST_SELECTED_WITH_WAITLIST": False,
+            "ROLE_BASED": True,
+        }
+        return role_priority_map[self.value]

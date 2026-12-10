@@ -26,15 +26,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from shared.models.signup_method import SignupMethod
 from shared.utils.limits import MAX_DESCRIPTION_LENGTH
 
-_MAX_PRIORITY_ROLES = 8
+MAX_PRIORITY_ROLES = 8
 _MAX_PRIORITY_ROLES_MSG = (
-    f"signup_priority_role_ids may contain at most {_MAX_PRIORITY_ROLES} role IDs"
+    f"signup_priority_role_ids may contain at most {MAX_PRIORITY_ROLES} role IDs"
 )
 _ROLE_BASED = SignupMethod.ROLE_BASED.value
 
 
 def _validate_priority_role_ids(v: list[str] | None) -> list[str] | None:
-    if v is not None and len(v) > _MAX_PRIORITY_ROLES:
+    if v is not None and len(v) > MAX_PRIORITY_ROLES:
         raise ValueError(_MAX_PRIORITY_ROLES_MSG)
     return v
 
