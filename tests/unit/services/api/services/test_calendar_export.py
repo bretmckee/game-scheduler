@@ -162,7 +162,6 @@ async def test_export_game_as_participant(
         game_session_id="game-123",
         user_id="123456789",
         position_type=ParticipantType.HOST_ADDED,
-        position=0,
     )
     participant.user = mock_user
     mock_game.participants = [participant]

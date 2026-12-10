@@ -22,7 +22,7 @@
 """E2E tests for ROLE_BASED signup method join path.
 
 Verifies that role priority is resolved at join time and stored in
-position_type / position on the participant row, and that a higher-priority
+the participant's position_type and sort_key offset, and that a higher-priority
 joiner bumps the last confirmed player, who is sent a demotion DM.  Uses the
 API join path (bots cannot press Discord buttons; the bot button path shares
 the same join function and is covered by tests/integration/test_button_handler.py).
@@ -41,9 +41,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import text
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
+from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.models.template import GameTemplate
+from shared.utils.participant_ordering import role_offset
 from tests.e2e.conftest import TimeoutType, wait_for_game_message_id
 from tests.e2e.helpers.discord import DMType
 from tests.shared.participant_keys import fixture_key_params
@@ -100,13 +101,13 @@ _CASES = [
     pytest.param(
         lambda a, b: [b],
         ParticipantType.SELF_ADDED,
-        UNPOSITIONED_SENTINEL,
+        None,
         id="bot_has_no_matching_role",
     ),
     pytest.param(
         lambda a, b: [],
         ParticipantType.SELF_ADDED,
-        UNPOSITIONED_SENTINEL,
+        None,
         id="template_priority_roles_empty",
     ),
 ]
@@ -163,13 +164,13 @@ async def _create_role_based_template(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("priority_roles_factory", "expected_position_type", "expected_position"),
+    ("priority_roles_factory", "expected_position_type", "expected_role_index"),
     _CASES,
 )
-async def test_role_based_join_stores_correct_position(
+async def test_role_based_join_stores_type_and_role_offset_key(
     priority_roles_factory,
     expected_position_type: ParticipantType,
-    expected_position: int,
+    expected_role_index: int | None,
     authenticated_admin_client,
     admin_db,
     discord_guild_id,
@@ -177,7 +178,10 @@ async def test_role_based_join_stores_correct_position(
     role_a_id,
     role_b_id,
 ):
-    """Join via API stores correct position_type and position based on role priority.
+    """Join via API stores position_type and a sort_key offset by role priority.
+
+    The key is the database clock at join time minus the matched role's offset,
+    so "now minus key" lands within a minute above that offset.
 
     Uses Admin Bot A as the joining user.  Admin Bot A holds role_a but NOT role_b.
     Template is configured with ROLE_BASED signup method and the appropriate
@@ -206,16 +210,14 @@ async def test_role_based_join_stores_correct_position(
         assert participant["position_type"] == expected_position_type, (
             f"Expected position_type={expected_position_type}, got {participant['position_type']}"
         )
-        assert participant["position"] == expected_position, (
-            f"Expected position={expected_position}, got {participant['position']}"
-        )
 
         # Confirm the DB row matches the API response
         admin_db.expire_all()
         result = await admin_db.execute(
             text(
-                "SELECT position_type, position FROM game_participants "
-                "WHERE game_session_id = :game_id"
+                "SELECT position_type, "
+                "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint - sort_key "
+                "FROM game_participants WHERE game_session_id = :game_id"
             ),
             {"game_id": game_id},
         )
@@ -224,8 +226,10 @@ async def test_role_based_join_stores_correct_position(
         assert db_row[0] == expected_position_type, (
             f"DB position_type={db_row[0]} does not match expected {expected_position_type}"
         )
-        assert db_row[1] == expected_position, (
-            f"DB position={db_row[1]} does not match expected {expected_position}"
+        expected_offset = 0 if expected_role_index is None else role_offset(expected_role_index)
+        key_age_us = db_row[1] - expected_offset
+        assert 0 <= key_age_us < 60_000_000, (
+            f"sort_key is {db_row[1]} us below now; expected role offset {expected_offset}"
         )
 
     finally:
@@ -283,8 +287,8 @@ async def test_role_joiner_bumps_last_confirmed_player_with_demotion_dm(
         await admin_db.execute(
             text(
                 "INSERT INTO game_participants "
-                "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
-                "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+                "(id, game_session_id, user_id, position_type, sort_key, is_selected) "
+                "VALUES (:id, :game_id, :user_id, :position_type, "
                 "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                 "- :tier_offset, :is_selected)"
             ),
@@ -292,7 +296,6 @@ async def test_role_joiner_bumps_last_confirmed_player_with_demotion_dm(
                 "id": seated_id,
                 "game_id": game_id,
                 "user_id": test_user_discord_user_id.id,
-                "position": UNPOSITIONED_SENTINEL,
                 "position_type": int(ParticipantType.SELF_ADDED),
                 **fixture_key_params(ParticipantType.SELF_ADDED),
             },

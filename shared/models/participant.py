@@ -23,7 +23,7 @@
 
 from datetime import datetime
 from enum import IntEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -46,18 +46,15 @@ if TYPE_CHECKING:
 
 
 class ParticipantType(IntEnum):
-    """Participant type enumeration with sparse values for future expansion.
+    """How a participant was added (origin only; ordering comes from ``sort_key``).
 
     NOTE: Changes to these values must be mirrored in the TypeScript enum
     located at frontend/src/types/index.ts
     """
 
-    HOST_ADDED = 8000  # High priority (sorts first)
-    ROLE_MATCHED = 16000  # Mid priority (role-based signup, sorts by role index then joined_at)
-    SELF_ADDED = 24000  # Low priority (sorts last)
-
-
-UNPOSITIONED_SENTINEL: Final[int] = 32767  # SmallInteger max; see ParticipantType docstring
+    HOST_ADDED = 8000  # Added or adopted by the host in the editor
+    ROLE_MATCHED = 16000  # Joined holding a template priority role
+    SELF_ADDED = 24000  # Joined by button without a priority role
 
 
 class GameParticipant(Base):
@@ -81,14 +78,6 @@ class GameParticipant(Base):
     joined_at: Mapped[datetime] = mapped_column(default=utc_now, server_default=func.now())
     position_type: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, server_default=text("24000")
-    )
-    # UNPOSITIONED_SENTINEL is a maximum-value sentinel for unpositioned
-    # self-added/role-based-fallback participants so they always sort after any
-    # host-rearranged participant; it is not a meaningful priority value, unlike
-    # ROLE_MATCHED's position, which is a real priority-role index (see
-    # resolve_role_position).
-    position: Mapped[int] = mapped_column(
-        SmallInteger, nullable=False, server_default=text(str(UNPOSITIONED_SENTINEL))
     )
     # Single ordering key (epoch microseconds minus a tier offset; ascending =
     # higher in the list). See shared.utils.participant_ordering.

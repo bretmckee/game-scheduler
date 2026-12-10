@@ -40,7 +40,6 @@ def _make_host_response():
         avatar_url=None,
         joined_at="2026-01-01T00:00:00Z",
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
     )
 
 

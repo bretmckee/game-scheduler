@@ -68,6 +68,7 @@ async def test_player_removal_sends_dm_and_updates_message(
     bot_discord_id,
     synced_guild,
     test_timeouts,
+    test_user_discord_user_id,
 ):
     """
     E2E: Removing player from game sends DM and updates Discord message.

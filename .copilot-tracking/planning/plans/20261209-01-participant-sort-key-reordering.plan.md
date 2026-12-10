@@ -81,9 +81,9 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 5.2: Migration 2 (NOT NULL), model tightening, new e2e tests
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 139-149)
 
-### [ ] Phase 6: Remove position and sentinel; stale text and responses
+### [x] Phase 6: Remove position and sentinel; stale text and responses
 
-- [ ] Task 6.1: Drop position column, UNPOSITIONED_SENTINEL, response field, stale comments
+- [x] Task 6.1: Drop position column, UNPOSITIONED_SENTINEL, response field, stale comments
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 152-161)
 
 ### [ ] Phase 7: Frontend

@@ -27,7 +27,9 @@ data exists at upgrade time; by the time these tests run they have already
 executed against an empty table. These tests seed legacy-format rows and run
 the same functions the migrations call (imported, not copy-pasted) against real
 Postgres. sort_key is NOT NULL at head, so legacy rows get throwaway placeholder
-keys that the full backfill overwrites.
+keys that the full backfill overwrites. The legacy ``position`` column is gone
+at head (alembic/versions/6f768833308f_drop_participant_position.py), so the
+backfill tests re-add it for their duration through ``legacy_position_column``.
 """
 
 import itertools
@@ -38,7 +40,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
+from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.participant_ordering import HOST_OFFSET_US, role_offset
 from shared.utils.participant_sort_key_backfill import (
@@ -50,6 +52,8 @@ pytestmark = pytest.mark.integration
 
 BASE = datetime(2026, 1, 1)  # naive UTC, like GameParticipant.joined_at
 BASE_US = 1_767_225_600_000_000
+# The legacy position default for rows the host never positioned (SmallInteger max).
+LEGACY_UNPOSITIONED = 32767
 
 
 # Small, distinct, and far from any computed key, so they never collide with one.
@@ -58,6 +62,26 @@ _placeholder_keys = itertools.count(1)
 
 def _us(seconds: int) -> int:
     return BASE_US + seconds * 1_000_000
+
+
+@pytest.fixture
+def legacy_position_column(admin_db_sync):
+    """Re-add the dropped legacy position column, as it was when the backfill ran.
+
+    Committed so tests can commit their seeded rows; dropped again afterwards
+    so the schema matches head for every other test.
+    """
+    admin_db_sync.execute(
+        text(
+            "ALTER TABLE game_participants "
+            f"ADD COLUMN position SMALLINT NOT NULL DEFAULT {LEGACY_UNPOSITIONED}"
+        )
+    )
+    admin_db_sync.commit()
+    yield
+    admin_db_sync.rollback()
+    admin_db_sync.execute(text("ALTER TABLE game_participants DROP COLUMN position"))
+    admin_db_sync.commit()
 
 
 @pytest.fixture
@@ -133,13 +157,14 @@ def _legacy_order(admin_db_sync, game_id: str) -> list[str]:
     return [r.display_name for r in rows]
 
 
+@pytest.mark.usefixtures("legacy_position_column")
 def test_dragged_self_signup_game_keeps_legacy_order(admin_db_sync, make_game):
     game_id = make_game(SignupMethod.SELF_SIGNUP)
     self_added = ParticipantType.SELF_ADDED
     _insert_legacy(admin_db_sync, game_id, "first-joined", self_added, 3, 0)
     _insert_legacy(admin_db_sync, game_id, "second-joined", self_added, 1, 10)
     _insert_legacy(admin_db_sync, game_id, "third-joined", self_added, 2, 20)
-    _insert_legacy(admin_db_sync, game_id, "unpositioned", self_added, UNPOSITIONED_SENTINEL, 5)
+    _insert_legacy(admin_db_sync, game_id, "unpositioned", self_added, LEGACY_UNPOSITIONED, 5)
 
     _run_backfill(admin_db_sync)
 
@@ -154,12 +179,13 @@ def test_dragged_self_signup_game_keeps_legacy_order(admin_db_sync, make_game):
     assert [key for _, key, _ in result] == [_us(10), _us(20), _us(20) + 1, _us(20) + 2]
 
 
+@pytest.mark.usefixtures("legacy_position_column")
 def test_position_ordered_host_rows_land_in_host_tier_above_joiners(admin_db_sync, make_game):
     game_id = make_game(SignupMethod.HOST_SELECTED)
     _insert_legacy(admin_db_sync, game_id, "host-pos-1", ParticipantType.HOST_ADDED, 1, 50)
     _insert_legacy(admin_db_sync, game_id, "host-pos-2", ParticipantType.HOST_ADDED, 2, 0)
     _insert_legacy(
-        admin_db_sync, game_id, "joiner", ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL, 1
+        admin_db_sync, game_id, "joiner", ParticipantType.SELF_ADDED, LEGACY_UNPOSITIONED, 1
     )
 
     _run_backfill(admin_db_sync)
@@ -177,6 +203,7 @@ def test_position_ordered_host_rows_land_in_host_tier_above_joiners(admin_db_syn
         pytest.param(SignupMethod.SELF_SIGNUP, _us(0), id="self_signup"),
     ],
 )
+@pytest.mark.usefixtures("legacy_position_column")
 def test_role_offsets_apply_only_to_role_based_games(
     admin_db_sync, make_game, signup_method, expected_role_key
 ):
@@ -188,12 +215,13 @@ def test_role_offsets_apply_only_to_role_based_games(
     assert _by_sort_key(admin_db_sync, game_id) == [("role", expected_role_key, False)]
 
 
+@pytest.mark.usefixtures("legacy_position_column")
 def test_waitlist_game_selects_first_max_players_host_rows_only(admin_db_sync, make_game):
     waitlist_game = make_game(SignupMethod.HOST_SELECTED_WITH_WAITLIST, max_players=2)
     plain_game = make_game(SignupMethod.HOST_SELECTED, max_players=2)
     for game_id in (waitlist_game, plain_game):
         _insert_legacy(
-            admin_db_sync, game_id, "self", ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL, 0
+            admin_db_sync, game_id, "self", ParticipantType.SELF_ADDED, LEGACY_UNPOSITIONED, 0
         )
         for position in (1, 2, 3):
             _insert_legacy(
@@ -225,10 +253,22 @@ def test_unique_game_sort_key_is_deferrable_initially_immediate(admin_db_sync):
 def _keyed_pair(admin_db_sync, make_game) -> str:
     game_id = make_game(SignupMethod.SELF_SIGNUP)
     for name, seconds in (("a", 0), ("b", 1)):
-        _insert_legacy(
-            admin_db_sync, game_id, name, ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL, seconds
+        admin_db_sync.execute(
+            text(
+                "INSERT INTO game_participants "
+                "(id, game_session_id, display_name, joined_at, position_type, sort_key) "
+                "VALUES (:id, :game_id, :name, :joined_at, :position_type, :sort_key)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "game_id": game_id,
+                "name": name,
+                "joined_at": BASE + timedelta(seconds=seconds),
+                "position_type": ParticipantType.SELF_ADDED,
+                "sort_key": _us(seconds),
+            },
         )
-    _run_backfill(admin_db_sync)
+    admin_db_sync.commit()
     return game_id
 
 
@@ -285,6 +325,18 @@ def test_sort_key_is_not_null(admin_db_sync):
     assert nullable == "NO"
 
 
+def test_legacy_position_column_is_dropped(admin_db_sync):
+    remaining = admin_db_sync.execute(
+        text(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'game_participants' AND column_name = 'position'"
+        )
+    ).scalar_one()
+
+    assert remaining == 0
+
+
+@pytest.mark.usefixtures("legacy_position_column")
 def test_fill_keys_only_null_rows_and_keeps_existing_keys(admin_db_sync, make_game):
     """Rows an older release left unkeyed are keyed around the game's existing keys.
 

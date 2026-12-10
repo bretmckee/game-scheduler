@@ -81,7 +81,6 @@ def create_participant(game_id: str, user_id: str, discord_id: str, joined_at: d
         joined_at=joined_at,
         user=user,
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
         sort_key=next(_next_key),
     )
 
@@ -96,7 +95,6 @@ def create_placeholder(game_id: str, display_name: str, joined_at: datetime):
         joined_at=joined_at,
         user=None,
         position_type=ParticipantType.HOST_ADDED,
-        position=0,
         sort_key=next(_next_key) - HOST_OFFSET_US,
     )
 

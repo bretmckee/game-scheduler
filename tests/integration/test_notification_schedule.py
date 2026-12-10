@@ -59,9 +59,9 @@ async def test_update_schedule_preserves_join_notification_row(admin_db, test_ga
     await admin_db.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, joined_at, "
+            "(id, game_session_id, user_id, position_type, joined_at, "
             "sort_key, is_selected) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, :joined_at, "
+            "VALUES (:id, :game_id, :user_id, :position_type, :joined_at, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -69,7 +69,6 @@ async def test_update_schedule_preserves_join_notification_row(admin_db, test_ga
             "id": participant_id,
             "game_id": game_id,
             "user_id": user_id,
-            "position": 1,
             "position_type": int(ParticipantType.HOST_ADDED),
             "joined_at": datetime.now(UTC).replace(tzinfo=None),
             **fixture_key_params(ParticipantType.HOST_ADDED),

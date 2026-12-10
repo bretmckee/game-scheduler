@@ -168,13 +168,11 @@ async def test_schedule_join_notifications_for_game_includes_overflow_participan
     confirmed_participant.id = "participant-confirmed"
     confirmed_participant.user_id = "user-confirmed"
     confirmed_participant.position_type = participant_model.ParticipantType.SELF_ADDED
-    confirmed_participant.position = 1
     confirmed_participant.joined_at = joined_at
     overflow_participant = MagicMock()
     overflow_participant.id = "participant-overflow"
     overflow_participant.user_id = "user-overflow"
     overflow_participant.position_type = participant_model.ParticipantType.SELF_ADDED
-    overflow_participant.position = 2
     overflow_participant.joined_at = joined_at
     game.participants = [confirmed_participant, overflow_participant]
 

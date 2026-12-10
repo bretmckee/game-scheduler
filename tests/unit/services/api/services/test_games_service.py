@@ -834,7 +834,6 @@ async def test_create_participant_records_with_discord_user(
     assert added_participant.user_id == discord_user.id
     assert added_participant.display_name is None
     assert added_participant.position_type == ParticipantType.HOST_ADDED
-    assert added_participant.position == 1
     assert added_participant.sort_key == CREATE_NOW_US - HOST_OFFSET_US
     assert added_participant.is_selected is False
     mock_db.flush.assert_called_once()
@@ -868,7 +867,6 @@ async def test_create_participant_records_with_placeholder(
     assert added_participant.user_id is None
     assert added_participant.display_name == "John Doe"
     assert added_participant.position_type == ParticipantType.HOST_ADDED
-    assert added_participant.position == 1
     assert added_participant.sort_key == CREATE_NOW_US - HOST_OFFSET_US
     mock_db.flush.assert_called_once()
 
@@ -907,7 +905,6 @@ async def test_create_participant_records_with_mixed_participants(
         discord_user2.id,
         "Bob",
     ]
-    assert [p.position for p in added_participants] == [1, 2, 3, 4]
     top = CREATE_NOW_US - HOST_OFFSET_US
     assert [p.sort_key for p in added_participants] == [
         top,
@@ -2666,7 +2663,6 @@ async def test_join_game_already_joined(
         user_id=sample_user.id,
         game_session_id=game_id,
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
     )
     mock_game.participants = [mock_participant]
 
@@ -2900,7 +2896,6 @@ async def test_leave_game_success(game_service, mock_db, sample_user):
         id=uuid.uuid4(),
         user_id=sample_user.id,
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
     )
     mock_game.participants = [mock_participant]
 
@@ -4007,7 +4002,6 @@ def test_capture_old_state(game_service):
         user_id=user1.id,
         user=user1,
         display_name="User 1",
-        position=0,
         position_type=ParticipantType.SELF_ADDED,
         joined_at=datetime.datetime.now(UTC),
     )
@@ -4018,7 +4012,6 @@ def test_capture_old_state(game_service):
         user_id=user2.id,
         user=user2,
         display_name="User 2",
-        position=1,
         position_type=ParticipantType.SELF_ADDED,
         joined_at=datetime.datetime.now(UTC),
     )
@@ -4056,7 +4049,6 @@ def test_capture_old_state_with_unlimited_players(game_service):
         user_id=user1.id,
         user=user1,
         display_name="User 1",
-        position=0,
         position_type=ParticipantType.SELF_ADDED,
         joined_at=datetime.datetime.now(UTC),
     )
@@ -4317,7 +4309,6 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -4326,7 +4317,6 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
             game_session_id="game1",
             user_id=user2.id,
             user=user2,
-            position=1,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -4335,7 +4325,6 @@ async def test_detect_and_notify_promotions_with_promotions(game_service, mock_d
             game_session_id="game1",
             user_id=user3.id,
             user=user3,
-            position=2,
             position_type=ParticipantType.SELF_ADDED,
         ),
     ]
@@ -4376,7 +4365,6 @@ async def test_detect_and_notify_promotions_no_promotions(game_service, mock_db)
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -4385,7 +4373,6 @@ async def test_detect_and_notify_promotions_no_promotions(game_service, mock_db)
             game_session_id="game1",
             user_id=user2.id,
             user=user2,
-            position=1,
             position_type=ParticipantType.SELF_ADDED,
         ),
     ]

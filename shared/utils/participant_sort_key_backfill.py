@@ -26,6 +26,9 @@ it directly, so the two can't drift. ``backfill_participant_sort_keys`` keys
 every row once; ``fill_missing_sort_keys`` later keys only rows still NULL
 (written by an older release) so it never undoes a host reorder.
 
+Both read the legacy ``position`` column, so they only work at the migration
+revisions that still have it; migration 6f768833308f drops it.
+
 Each game's rows are walked in the legacy ``(position_type, position,
 joined_at, id)`` order. A row's key is its join time minus its tier offset, but
 never at or above the previous row's key: a plain formula would break the

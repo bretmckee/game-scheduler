@@ -149,8 +149,8 @@ async def test_leave_game_custom_id_removes_participant(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(id, game_session_id, user_id, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position_type, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -158,7 +158,6 @@ async def test_leave_game_custom_id_removes_participant(
             "id": participant_id,
             "game_id": game["id"],
             "user_id": player["id"],
-            "position": 1,
             "position_type": 1,
             **fixture_key_params(1),
         },
@@ -268,8 +267,8 @@ def _insert_participant(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, sort_key) "
-            "VALUES (:id, :game_id, :user_id, 32767, :position_type, "
+            "(id, game_session_id, user_id, position_type, sort_key) "
+            "VALUES (:id, :game_id, :user_id, :position_type, "
             "COALESCE(CAST(:sort_key AS BIGINT), "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint))"
         ),

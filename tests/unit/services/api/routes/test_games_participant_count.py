@@ -100,7 +100,6 @@ async def test_participant_count_includes_discord_users_only(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=user1,
             position_type=ParticipantType.SELF_ADDED,
-            position=0,
         ),
         participant_model.GameParticipant(
             sort_key=2,
@@ -110,7 +109,6 @@ async def test_participant_count_includes_discord_users_only(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=user2,
             position_type=ParticipantType.SELF_ADDED,
-            position=0,
         ),
     ]
 
@@ -188,7 +186,6 @@ async def test_participant_count_includes_placeholder_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=None,
             position_type=ParticipantType.HOST_ADDED,
-            position=0,
         ),
         participant_model.GameParticipant(
             sort_key=2,
@@ -199,7 +196,6 @@ async def test_participant_count_includes_placeholder_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=None,
             position_type=ParticipantType.HOST_ADDED,
-            position=1,
         ),
         participant_model.GameParticipant(
             sort_key=3,
@@ -210,7 +206,6 @@ async def test_participant_count_includes_placeholder_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=None,
             position_type=ParticipantType.HOST_ADDED,
-            position=2,
         ),
     ]
 
@@ -292,7 +287,6 @@ async def test_participant_count_includes_mixed_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=user1,
             position_type=ParticipantType.SELF_ADDED,
-            position=0,
         ),
         participant_model.GameParticipant(
             sort_key=1,
@@ -303,7 +297,6 @@ async def test_participant_count_includes_mixed_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=None,
             position_type=ParticipantType.HOST_ADDED,
-            position=0,
         ),
         participant_model.GameParticipant(
             sort_key=4,
@@ -313,7 +306,6 @@ async def test_participant_count_includes_mixed_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=user2,
             position_type=ParticipantType.SELF_ADDED,
-            position=0,
         ),
         participant_model.GameParticipant(
             sort_key=2,
@@ -324,7 +316,6 @@ async def test_participant_count_includes_mixed_participants(
             joined_at=datetime.datetime.now(datetime.UTC),
             user=None,
             position_type=ParticipantType.HOST_ADDED,
-            position=1,
         ),
     ]
 

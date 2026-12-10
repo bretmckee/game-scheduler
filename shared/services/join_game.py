@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from shared.models.game import GameSession
-from shared.models.participant import UNPOSITIONED_SENTINEL, GameParticipant, ParticipantType
+from shared.models.participant import GameParticipant, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.models.user import User
 from shared.services import waitlist_transitions
@@ -99,18 +99,16 @@ async def join_participant(
 
     priority_role_ids = (game.template.signup_priority_role_ids or []) if game.template else []
     role_index = resolve_role_position(list(user_role_ids), priority_role_ids)
-    # Legacy position fields stay written until the position column is dropped.
-    if role_index is None:
-        position_type, position = ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL
-    else:
-        position_type, position = ParticipantType.ROLE_MATCHED, role_index
+    position_type = (
+        ParticipantType.SELF_ADDED if role_index is None else ParticipantType.ROLE_MATCHED
+    )
     sort_key = join_key(
         await database_now_us(db),
         role_index,
         SignupMethod(game.signup_method).uses_role_priority,
     )
 
-    participant = await _insert_with_retry(db, game, user, position_type, position, sort_key)
+    participant = await _insert_with_retry(db, game, user, position_type, sort_key)
 
     await db.refresh(game, ["participants"])
     await waitlist_transitions.detect_and_notify_transitions(db, game, old_partitioned)
@@ -122,7 +120,6 @@ async def _insert_with_retry(
     game: GameSession,
     user: User,
     position_type: int,
-    position: int,
     sort_key: int,
 ) -> GameParticipant:
     # unique_game_sort_key is deferrable, so it cannot be an ON CONFLICT arbiter;
@@ -134,7 +131,6 @@ async def _insert_with_retry(
             user_id=user.id,
             display_name=None,
             position_type=position_type,
-            position=position,
             sort_key=sort_key + attempt - 1,
         )
         try:

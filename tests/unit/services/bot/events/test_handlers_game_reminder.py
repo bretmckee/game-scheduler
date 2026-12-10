@@ -146,7 +146,6 @@ async def test_handle_game_reminder_due_success(event_handlers, sample_game, sam
     mock_participant_1.user_id = participant_user_1.id
     mock_participant_1.user = participant_user_1
     mock_participant_1.position_type = ParticipantType.SELF_ADDED
-    mock_participant_1.position = 0
     mock_participant_1.joined_at = datetime(2025, 11, 1, 10, 0, 0, tzinfo=UTC)
     mock_participant_1.sort_key = int(mock_participant_1.joined_at.timestamp() * 1_000_000)
 
@@ -154,7 +153,6 @@ async def test_handle_game_reminder_due_success(event_handlers, sample_game, sam
     mock_participant_2.user_id = participant_user_2.id
     mock_participant_2.user = participant_user_2
     mock_participant_2.position_type = ParticipantType.SELF_ADDED
-    mock_participant_2.position = 0
     mock_participant_2.joined_at = datetime(2025, 11, 1, 11, 0, 0, tzinfo=UTC)
     mock_participant_2.sort_key = int(mock_participant_2.joined_at.timestamp() * 1_000_000)
 
@@ -263,7 +261,6 @@ async def test_handle_game_reminder_due_no_host(event_handlers, sample_game):
     mock_participant.user_id = participant_user.id
     mock_participant.user = participant_user
     mock_participant.position_type = ParticipantType.SELF_ADDED
-    mock_participant.position = 0
     mock_participant.joined_at = datetime(2025, 11, 1, 10, 0, 0, tzinfo=UTC)
     mock_participant.sort_key = int(mock_participant.joined_at.timestamp() * 1_000_000)
 
@@ -314,7 +311,6 @@ async def test_handle_game_reminder_due_host_error_doesnt_affect_participants(
     mock_participant.user_id = participant_user.id
     mock_participant.user = participant_user
     mock_participant.position_type = ParticipantType.SELF_ADDED
-    mock_participant.position = 0
     mock_participant.joined_at = datetime(2025, 11, 1, 10, 0, 0, tzinfo=UTC)
     mock_participant.sort_key = int(mock_participant.joined_at.timestamp() * 1_000_000)
 
@@ -375,7 +371,6 @@ async def test_handle_game_reminder_due_with_waitlist(event_handlers, sample_gam
         mock_participant.user_id = user.id
         mock_participant.user = user
         mock_participant.position_type = ParticipantType.SELF_ADDED
-        mock_participant.position = 0
         mock_participant.joined_at = datetime(2025, 11, 1, 10 + i, 0, 0, tzinfo=UTC)
         mock_participant.sort_key = int(mock_participant.joined_at.timestamp() * 1_000_000)
         participants.append(mock_participant)
@@ -449,7 +444,6 @@ async def test_handle_game_reminder_due_only_first_waitlist_reminded(event_handl
         mock_participant.user_id = user.id
         mock_participant.user = user
         mock_participant.position_type = ParticipantType.SELF_ADDED
-        mock_participant.position = 0
         mock_participant.joined_at = datetime(2025, 11, 1, 10 + i, 0, 0, tzinfo=UTC)
         mock_participant.sort_key = int(mock_participant.joined_at.timestamp() * 1_000_000)
         participants.append(mock_participant)
@@ -557,7 +551,6 @@ def _make_participants(count: int, discord_ids: list[str]):
         mock_participant.user_id = user.id
         mock_participant.user = user
         mock_participant.position_type = ParticipantType.SELF_ADDED
-        mock_participant.position = 0
         mock_participant.joined_at = datetime(2025, 11, 1, 10 + i, 0, 0, tzinfo=UTC)
         mock_participant.sort_key = int(mock_participant.joined_at.timestamp() * 1_000_000)
         participants.append(mock_participant)
@@ -1032,7 +1025,6 @@ def test_partition_and_filter_participants_with_users(event_handlers):
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -1041,7 +1033,6 @@ def test_partition_and_filter_participants_with_users(event_handlers):
             game_session_id="game1",
             user_id=user2.id,
             user=user2,
-            position=1,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -1050,7 +1041,6 @@ def test_partition_and_filter_participants_with_users(event_handlers):
             game_session_id="game1",
             user_id=user3.id,
             user=user3,
-            position=2,
             position_type=ParticipantType.SELF_ADDED,
         ),
     ]
@@ -1081,7 +1071,6 @@ def test_partition_and_filter_participants_excludes_placeholders(event_handlers)
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -1090,7 +1079,6 @@ def test_partition_and_filter_participants_excludes_placeholders(event_handlers)
             game_session_id="game1",
             user_id=None,
             user=None,
-            position=1,
             position_type=ParticipantType.HOST_ADDED,
         ),
     ]
@@ -1121,7 +1109,6 @@ async def test_send_participant_reminders_success(event_handlers):
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
         participant_model.GameParticipant(
@@ -1130,7 +1117,6 @@ async def test_send_participant_reminders_success(event_handlers):
             game_session_id="game1",
             user_id=user2.id,
             user=user2,
-            position=1,
             position_type=ParticipantType.SELF_ADDED,
         ),
     ]
@@ -1175,7 +1161,6 @@ async def test_send_participant_reminders_handles_errors(event_handlers):
             game_session_id="game1",
             user_id=user1.id,
             user=user1,
-            position=0,
             position_type=ParticipantType.SELF_ADDED,
         ),
     ]

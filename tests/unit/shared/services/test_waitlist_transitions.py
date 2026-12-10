@@ -36,14 +36,12 @@ from shared.utils.participant_sorting import partition_participants
 def _make_participant(
     discord_id: str,
     position_type: int = ParticipantType.SELF_ADDED,
-    position: int = 0,
     joined_at: datetime.datetime | None = None,
 ) -> MagicMock:
     participant = MagicMock()
     participant.user = MagicMock()
     participant.user.discord_id = discord_id
     participant.position_type = position_type
-    participant.position = position
     participant.joined_at = joined_at or datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
     # Key and selection a real row of this type gets: host-added rows sit in the
     # host tier and count as selected in waitlist mode.

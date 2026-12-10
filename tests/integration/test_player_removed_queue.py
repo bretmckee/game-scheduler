@@ -83,16 +83,15 @@ def _insert_participant(
     admin_db_sync,
     game_id: str,
     user_id: str,
-    position: int,
     position_type: ParticipantType = ParticipantType.SELF_ADDED,
 ) -> str:
     participant_id = str(_uuid.uuid4())
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, joined_at, "
+            "(id, game_session_id, user_id, position_type, joined_at, "
             "sort_key, is_selected) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, :joined_at, "
+            "VALUES (:id, :game_id, :user_id, :position_type, :joined_at, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -100,7 +99,6 @@ def _insert_participant(
             "id": participant_id,
             "game_id": game_id,
             "user_id": user_id,
-            "position": position,
             "position_type": position_type,
             "joined_at": datetime.now(UTC),
             **fixture_key_params(position_type),
@@ -144,7 +142,7 @@ def test_remove_participant_enqueues_player_removed_row(
     game_id = create_resp.json()["id"]
 
     player = create_user()
-    participant_id = _insert_participant(admin_db_sync, game_id, player["id"], position=1)
+    participant_id = _insert_participant(admin_db_sync, game_id, player["id"])
 
     update_resp = client.put(
         f"/api/v1/games/{game_id}",
@@ -210,14 +208,12 @@ def test_removing_confirmed_player_enqueues_waitlist_promotion_dm(
         admin_db_sync,
         game_id,
         confirmed_user["id"],
-        position=1,
         position_type=ParticipantType.HOST_ADDED,
     )
     _insert_participant(
         admin_db_sync,
         game_id,
         waitlisted_user["id"],
-        position=2,
         position_type=ParticipantType.HOST_ADDED,
     )
 

@@ -248,7 +248,6 @@ def _insert_user_participant(
     admin_db_sync,
     game_id: str,
     user_id: str,
-    position: int,
     position_type: ParticipantType = ParticipantType.SELF_ADDED,
 ) -> str:
     """Insert a participant linked to a real user."""
@@ -256,9 +255,9 @@ def _insert_user_participant(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, joined_at, "
+            "(id, game_session_id, user_id, position_type, joined_at, "
             "sort_key, is_selected) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, :joined_at, "
+            "VALUES (:id, :game_id, :user_id, :position_type, :joined_at, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -266,7 +265,6 @@ def _insert_user_participant(
             "id": participant_id,
             "game_id": game_id,
             "user_id": user_id,
-            "position": position,
             "position_type": position_type,
             **fixture_key_params(position_type),
             "joined_at": datetime.now(UTC),
@@ -359,7 +357,7 @@ def test_update_prefilled_selects_self_added_participant(
     game_id = create_response.json()["id"]
 
     player_user = create_user()
-    participant_id = _insert_user_participant(admin_db_sync, game_id, player_user["id"], position=1)
+    participant_id = _insert_user_participant(admin_db_sync, game_id, player_user["id"])
 
     update_response = authenticated_client.put(
         f"/api/v1/games/{game_id}",
@@ -420,10 +418,10 @@ def test_demotion_notification_published_when_participant_demoted(
     user_a = create_user()
     user_b = create_user()
     _insert_user_participant(
-        admin_db_sync, game_id, user_a["id"], position=1, position_type=ParticipantType.HOST_ADDED
+        admin_db_sync, game_id, user_a["id"], position_type=ParticipantType.HOST_ADDED
     )
     _insert_user_participant(
-        admin_db_sync, game_id, user_b["id"], position=2, position_type=ParticipantType.HOST_ADDED
+        admin_db_sync, game_id, user_b["id"], position_type=ParticipantType.HOST_ADDED
     )
 
     update_response = authenticated_client.put(
@@ -494,8 +492,8 @@ def test_api_creates_host_selected_game_with_initial_participants(
     # Verify database has participants with correct position_type
     results = admin_db_sync.execute(
         text(
-            "SELECT position_type, position, display_name FROM game_participants "
-            "WHERE game_session_id = :game_id ORDER BY position"
+            "SELECT position_type, display_name FROM game_participants "
+            "WHERE game_session_id = :game_id ORDER BY sort_key"
         ),
         {"game_id": game_id},
     ).fetchall()
@@ -505,11 +503,10 @@ def test_api_creates_host_selected_game_with_initial_participants(
         assert result[0] == ParticipantType.HOST_ADDED, (
             "Participants should have HOST_ADDED position_type"
         )
-        assert result[1] > 0, "Participants should have positive positions"
-        assert result[2] in [
+        assert result[1] in [
             "Player One",
             "Player Two",
-        ], f"Unexpected participant: {result[2]}"
+        ], f"Unexpected participant: {result[1]}"
 
     # Verify bot_action_queue row was enqueued for the bot
     bot_row = admin_db_sync.execute(
@@ -578,7 +575,6 @@ def test_self_signup_join_succeeds_past_max_players(
         admin_db_sync,
         game_id,
         prefilled_user["id"],
-        position=1,
         position_type=ParticipantType.SELF_ADDED,
     )
 
@@ -710,8 +706,8 @@ def test_role_joiner_bumps_last_confirmed_and_queues_demotion_dm(
     admin_db_sync.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, sort_key) "
-            "VALUES (:id, :game_id, :user_id, 32767, :position_type, "
+            "(id, game_session_id, user_id, position_type, sort_key) "
+            "VALUES (:id, :game_id, :user_id, :position_type, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint)"
         ),
         {

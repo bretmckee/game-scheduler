@@ -957,7 +957,6 @@ async def test_delete_game_with_participant_succeeds(
             game_session_id=game_id,
             user_id=participant_user["id"],
             position_type=24000,
-            position=0,
             sort_key=1,
         )
     )

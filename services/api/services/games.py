@@ -182,11 +182,10 @@ def _dedupe_payload_rows(candidates: list[_PayloadRow | None]) -> list[_PayloadR
 def _apply_payload_row_fields(
     row: participant_model.GameParticipant,
     payload_row: _PayloadRow,
-    position: int,
     *,
     apply_selection: bool,
 ) -> None:
-    """Set origin, selection, and legacy position on a row from an editor save.
+    """Set origin and selection on a row from an editor save.
 
     A drag never changes ``position_type``; only adopting a seated user by a
     typed mention makes the row host-added.
@@ -195,9 +194,6 @@ def _apply_payload_row_fields(
         row.position_type = ParticipantType.HOST_ADDED
     if apply_selection:
         row.is_selected = bool(payload_row.selected)
-    # Legacy: kept for readers that still sort by position.
-    if row.position != position:
-        row.position = position
 
 
 @dataclass
@@ -401,9 +397,7 @@ class GameService:
                 [None] * len(valid_participants), set(), await database_now_us(self.db)
             )
         is_selected = game.signup_method == SignupMethod.HOST_SELECTED_WITH_WAITLIST
-        for position, (participant_data, sort_key) in enumerate(
-            zip(valid_participants, sort_keys, strict=True), start=1
-        ):
+        for participant_data, sort_key in zip(valid_participants, sort_keys, strict=True):
             if participant_data["type"] == "discord":
                 user = await self.participant_resolver.ensure_user_exists(
                     self.db, participant_data["discord_id"]
@@ -413,7 +407,6 @@ class GameService:
                     user_id=user.id,
                     display_name=None,
                     position_type=ParticipantType.HOST_ADDED,
-                    position=position,
                     sort_key=sort_key,
                     is_selected=is_selected,
                 )
@@ -423,7 +416,6 @@ class GameService:
                     user_id=None,
                     display_name=participant_data["display_name"],
                     position_type=ParticipantType.HOST_ADDED,
-                    position=position,
                     sort_key=sort_key,
                     is_selected=is_selected,
                 )
@@ -1610,16 +1602,14 @@ class GameService:
         final_keys = await self._payload_sort_keys(payload_rows)
 
         new_participants: list[participant_model.GameParticipant] = []
-        for position, (payload_row, sort_key) in enumerate(
-            zip(payload_rows, final_keys, strict=True), start=1
-        ):
+        for payload_row, sort_key in zip(payload_rows, final_keys, strict=True):
             row = payload_row.row
             if row is None:
                 row = await self._new_host_added_row(game, payload_row.resolved or {}, sort_key)
                 new_participants.append(row)
             elif row.sort_key != sort_key:
                 row.sort_key = sort_key
-            _apply_payload_row_fields(row, payload_row, position, apply_selection=apply_selection)
+            _apply_payload_row_fields(row, payload_row, apply_selection=apply_selection)
 
         await self.db.flush()
 
@@ -1721,7 +1711,6 @@ class GameService:
                 user_id=user.id,
                 display_name=None,
                 position_type=ParticipantType.HOST_ADDED,
-                position=0,
                 sort_key=sort_key,
             )
         else:
@@ -1730,7 +1719,6 @@ class GameService:
                 user_id=None,
                 display_name=resolved["display_name"],
                 position_type=ParticipantType.HOST_ADDED,
-                position=0,
                 sort_key=sort_key,
             )
         self.db.add(row)
@@ -1986,7 +1974,6 @@ class GameService:
                 user_id=p.user_id,
                 user=p.user,
                 display_name=p.display_name,
-                position=p.position,
                 position_type=p.position_type,
                 joined_at=p.joined_at,
                 sort_key=p.sort_key,

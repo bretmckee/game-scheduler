@@ -104,7 +104,6 @@ def source_game():
     player.user_id = "user1-uuid"
     player.display_name = None
     player.position_type = participant_model.ParticipantType.HOST_ADDED
-    player.position = 1
     player.sort_key = 1
     player.is_selected = True
     player.user = MagicMock()
@@ -114,7 +113,6 @@ def source_game():
     waitlisted.user_id = "user2-uuid"
     waitlisted.display_name = None
     waitlisted.position_type = participant_model.ParticipantType.SELF_ADDED
-    waitlisted.position = 2
     waitlisted.sort_key = 2
     waitlisted.is_selected = False
     waitlisted.user = MagicMock()

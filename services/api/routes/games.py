@@ -57,7 +57,7 @@ from shared.discord.client import (
     get_guild_channels_safe,
 )
 from shared.models import game as game_model
-from shared.models.participant import UNPOSITIONED_SENTINEL, GameParticipant, ParticipantType
+from shared.models.participant import GameParticipant, ParticipantType
 from shared.schemas import auth as auth_schemas
 from shared.schemas import game as game_schemas
 from shared.schemas import participant as participant_schemas
@@ -1090,7 +1090,6 @@ async def join_game(
             avatar_url=avatar_url,
             joined_at=participant.joined_at.replace(tzinfo=UTC).isoformat().replace("+00:00", "Z"),
             position_type=participant.position_type,
-            position=participant.position,
         )
 
     except ValueError as e:
@@ -1222,7 +1221,6 @@ def _build_participant_responses(
                 avatar_url=avatar_url,
                 joined_at=datetime_utils.format_datetime_as_utc(participant.joined_at),
                 position_type=participant.position_type,
-                position=participant.position,
             )
         )
 
@@ -1260,10 +1258,6 @@ def _build_host_response(
         avatar_url=host_avatar_url,
         joined_at=datetime_utils.format_datetime_as_utc(game.created_at),
         position_type=ParticipantType.SELF_ADDED,
-        # Cosmetic only: this ParticipantResponse is never merged into
-        # partition_participants's sorted lists (see _build_game_response), so this
-        # has no sorting effect; set for consistency with the new sentinel default.
-        position=UNPOSITIONED_SENTINEL,
     )
 
 

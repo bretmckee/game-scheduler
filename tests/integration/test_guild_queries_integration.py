@@ -81,7 +81,6 @@ def _seed_participant(game_id: str, user_id: str) -> GameParticipant:
         game_session_id=game_id,
         user_id=user_id,
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
         sort_key=1,
     )
 

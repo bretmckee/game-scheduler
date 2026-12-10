@@ -507,9 +507,9 @@ def _insert_keyed_participant(
         text(
             "INSERT INTO game_participants "
             "(id, game_session_id, user_id, display_name, joined_at, "
-            "position_type, position, sort_key) "
+            "position_type, sort_key) "
             "VALUES (:id, :game_session_id, :user_id, :display_name, :joined_at, "
-            ":position_type, 0, :sort_key)"
+            ":position_type, :sort_key)"
         ),
         {
             "id": participant_id,
@@ -839,9 +839,9 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
             insert_sql = text(
                 "INSERT INTO game_participants "
                 "(id, game_session_id, user_id, display_name, joined_at, "
-                "position_type, position, sort_key, is_selected) "
+                "position_type, sort_key, is_selected) "
                 "VALUES (:id, :game_session_id, :user_id, :display_name, :joined_at, "
-                ":position_type, :position, "
+                ":position_type, "
                 "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                 "- :tier_offset, :is_selected)"
             )
@@ -855,7 +855,6 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED
                     **fixture_key_params(8000),
-                    "position": 0,
                 },
             )
             admin_db_sync.execute(
@@ -868,7 +867,6 @@ async def test_update_game_preserves_host_added_participant_omitted_from_payload
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED, past the confirmed prefix
                     **fixture_key_params(8000),
-                    "position": 99,
                 },
             )
             admin_db_sync.commit()
@@ -934,9 +932,9 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
                 text(
                     "INSERT INTO game_participants "
                     "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position, sort_key, is_selected) "
+                    "position_type, sort_key, is_selected) "
                     "VALUES (:id, :game_session_id, NULL, :display_name, :joined_at, "
-                    ":position_type, :position, "
+                    ":position_type, "
                     "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                     "- :tier_offset, :is_selected)"
                 ),
@@ -947,7 +945,6 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
                     "joined_at": datetime.now(UTC),
                     "position_type": 8000,  # HOST_ADDED
                     **fixture_key_params(8000),
-                    "position": 1,
                 },
             )
             admin_db_sync.commit()
@@ -966,7 +963,7 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
 
         rows = admin_db_sync.execute(
             text(
-                "SELECT id, display_name, position_type, position, sort_key "
+                "SELECT id, display_name, position_type, sort_key "
                 "FROM game_participants WHERE game_session_id = :game_id"
             ),
             {"game_id": game["id"]},
@@ -976,8 +973,7 @@ async def test_update_game_replaces_placeholder_via_removed_and_mention_in_same_
         assert rows[0][0] != placeholder_id, "Old placeholder record must be deleted, not reused"
         assert rows[0][1] == "Real Player"
         assert rows[0][2] == 8000  # HOST_ADDED
-        assert rows[0][3] == 1
-        assert rows[0][4] is not None, "A typed-in row must be keyed"
+        assert rows[0][3] is not None, "A typed-in row must be keyed"
     finally:
         await cleanup_test_session(session_token)
 
@@ -1048,17 +1044,14 @@ async def test_update_game_replaces_two_entries_in_same_request(
 
             placeholder_a = str(uuid.uuid4())
             placeholder_b = str(uuid.uuid4())
-            for pid, name, position in (
-                (placeholder_a, "Seat One", 1),
-                (placeholder_b, "Seat Two", 2),
-            ):
+            for pid, name in ((placeholder_a, "Seat One"), (placeholder_b, "Seat Two")):
                 admin_db_sync.execute(
                     text(
                         "INSERT INTO game_participants "
                         "(id, game_session_id, user_id, display_name, joined_at, "
-                        "position_type, position, sort_key, is_selected) "
+                        "position_type, sort_key, is_selected) "
                         "VALUES (:id, :game_session_id, NULL, :display_name, :joined_at, "
-                        ":position_type, :position, "
+                        ":position_type, "
                         "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                         "- :tier_offset, :is_selected)"
                     ),
@@ -1069,7 +1062,6 @@ async def test_update_game_replaces_two_entries_in_same_request(
                         "joined_at": datetime.now(UTC),
                         "position_type": 8000,  # HOST_ADDED
                         **fixture_key_params(8000),
-                        "position": position,
                     },
                 )
             admin_db_sync.commit()
@@ -1122,7 +1114,7 @@ async def test_update_game_mention_of_user_already_seated_adopts_existing_seat(
     created that trip `unique_game_participant` at flush time; that IntegrityError is
     not one of the exception types the PUT route maps, so hosts saw a bare 500 and
     the generic 'Failed to submit' banner. Final contract: mentioning a seated user
-    moves their single row -- converted to HOST_ADDED at the requested position --
+    moves their single row -- converted to HOST_ADDED and keyed into the host tier --
     with no second row, no duplicate join notification, and no error.
     """
     ctx = await _setup_game_context(
@@ -1177,20 +1169,20 @@ async def test_update_game_mention_of_user_already_seated_adopts_existing_seat(
         )
 
         # Exactly one participant row remains: beta's own, converted to HOST_ADDED
-        # at position 1. No second row exists for them and alpha's is gone.
+        # and keyed into the host tier. No second row exists for them and alpha's is gone.
         rows = admin_db_sync.execute(
             text(
-                "SELECT u.discord_id, gp.position_type, gp.position "
+                "SELECT u.discord_id, gp.position_type, gp.sort_key "
                 "FROM game_participants gp JOIN users u ON u.id = gp.user_id "
                 "WHERE gp.game_session_id = :game_id"
             ),
             {"game_id": game["id"]},
         ).fetchall()
         assert len(rows) == 1, f"Adoption must leave a single seat, not two: {rows}"
-        discord_id, position_type, position = rows[0]
+        discord_id, position_type, sort_key = rows[0]
         assert discord_id == ALREADY_SEATED_UID_BETA, rows
         assert position_type == 8000, f"HOST_ADDED expected: {rows}"  # 8000 == HOST_ADDED
-        assert position == 1, rows
+        assert sort_key < 0, f"Host-tier (negative) key expected: {rows}"
     finally:
         await cleanup_test_session(session_token)
 
@@ -1212,7 +1204,7 @@ async def test_update_game_replace_placeholder_with_seated_user_moves_existing_s
     Mirrors the reported scenario as-is: a placeholder holds one entry while the
     player holds a self-added seat further down the list. When the host types '@bret'
     into the placeholder's field, their single participant record is converted from
-    SELF_ADDED to HOST_ADDED at the new position -- no rejection, no duplicate row.
+    SELF_ADDED to HOST_ADDED in the host tier -- no rejection, no duplicate row.
     """
     ctx = await _setup_game_context(
         create_user, create_guild, create_channel, create_template, seed_redis_cache
@@ -1247,10 +1239,11 @@ async def test_update_game_replace_placeholder_with_seated_user_moves_existing_s
             placeholder_entry = next(p for p in all_participants if not p.get("discord_id"))
 
             # Simulate the player having signed up on their own: convert their seat
-            # to SELF_ADDED and move it down the list away from position one.
+            # to SELF_ADDED and key it at the database clock, below the placeholder.
             admin_db_sync.execute(
                 text(
-                    "UPDATE game_participants SET position_type = :self_added, position = 10 "
+                    "UPDATE game_participants SET position_type = :self_added, "
+                    "sort_key = (extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                     "WHERE id = :pid"
                 ),
                 {"self_added": 24000, "pid": beta_entry["id"]},  # 24000 == SELF_ADDED
@@ -1270,20 +1263,20 @@ async def test_update_game_replace_placeholder_with_seated_user_moves_existing_s
             f"Expected adoption success (200), got {response.status_code}: {response.text}"
         )
 
-        # Their single seat moved from SELF_ADDED@10 to HOST_ADDED@1.
+        # Their single seat moved from the self-signup tier to HOST_ADDED in the host tier.
         rows = admin_db_sync.execute(
             text(
-                "SELECT u.discord_id, gp.position_type, gp.position "
+                "SELECT u.discord_id, gp.position_type, gp.sort_key "
                 "FROM game_participants gp JOIN users u ON u.id = gp.user_id "
                 "WHERE gp.game_session_id = :game_id"
             ),
             {"game_id": game["id"]},
         ).fetchall()
         assert len(rows) == 1, f"Adoption must leave a single seat, not two: {rows}"
-        discord_id, position_type, position = rows[0]
+        discord_id, position_type, sort_key = rows[0]
         assert discord_id == ALREADY_SEATED_UID_BETA, rows
         assert position_type == 8000, f"HOST_ADDED expected after host mention: {rows}"
-        assert position == 1, rows
+        assert sort_key < 0, f"Host-tier (negative) key expected: {rows}"
     finally:
         await cleanup_test_session(session_token)
 

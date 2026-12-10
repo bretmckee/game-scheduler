@@ -443,8 +443,8 @@ async def test_departed_participant_returns_null_name_and_keeps_seat_on_resave(
                 text(
                     "INSERT INTO game_participants "
                     "(id, game_session_id, user_id, display_name, joined_at, "
-                    "position_type, position, sort_key, is_selected) "
-                    "VALUES (:id, :game_id, :user_id, NULL, :joined_at, 8000, 1, "
+                    "position_type, sort_key, is_selected) "
+                    "VALUES (:id, :game_id, :user_id, NULL, :joined_at, 8000, "
                     "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
                     "- :tier_offset, :is_selected)"
                 ),
@@ -477,13 +477,13 @@ async def test_departed_participant_returns_null_name_and_keeps_seat_on_resave(
 
         rows = admin_db_sync.execute(
             text(
-                "SELECT id, user_id, position_type, position FROM game_participants "
+                "SELECT id, user_id, position_type FROM game_participants "
                 "WHERE game_session_id = :game_id"
             ),
             {"game_id": game_id},
         ).fetchall()
-        assert [(str(r[0]), str(r[1]), r[2], r[3]) for r in rows] == [
-            (participant_id, departed_user["id"], 8000, 1)
+        assert [(str(r[0]), str(r[1]), r[2]) for r in rows] == [
+            (participant_id, departed_user["id"], 8000)
         ]
     finally:
         await cleanup_test_session(session_token)

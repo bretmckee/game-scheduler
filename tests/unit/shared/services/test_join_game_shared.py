@@ -28,7 +28,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, GameParticipant, ParticipantType
+from shared.models.participant import GameParticipant, ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.models.user import User
 from shared.services.join_game import MAX_JOIN_ATTEMPTS, database_now_us, join_participant
@@ -53,7 +53,6 @@ def _existing(discord_id: str, sort_key: int) -> MagicMock:
     participant.user = MagicMock()
     participant.user.discord_id = discord_id
     participant.position_type = ParticipantType.SELF_ADDED
-    participant.position = UNPOSITIONED_SENTINEL
     participant.joined_at = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
     participant.sort_key = sort_key
     return participant
@@ -136,7 +135,6 @@ async def test_self_join_key_is_now_and_lands_last(user, mock_transitions) -> No
     assert participant.sort_key == NOW_US
     assert participant.sort_key > max(p.sort_key for p in game.participants)
     assert participant.position_type == ParticipantType.SELF_ADDED
-    assert participant.position == UNPOSITIONED_SENTINEL
     assert participant.game_session_id == GAME_ID
     assert participant.user is user
     db.add.assert_called_once_with(participant)
@@ -151,7 +149,6 @@ async def test_role_based_game_applies_role_offset(user, mock_transitions) -> No
 
     assert participant.sort_key == NOW_US - role_offset(1)
     assert participant.position_type == ParticipantType.ROLE_MATCHED
-    assert participant.position == 1
 
 
 @pytest.mark.asyncio

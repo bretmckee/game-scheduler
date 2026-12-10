@@ -31,7 +31,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
+from shared.models.participant import ParticipantType
 from shared.models.signup_method import SignupMethod
 from shared.utils.games import DEFAULT_MAX_PLAYERS
 from shared.utils.participant_ordering import HOST_OFFSET_US, role_offset
@@ -46,6 +46,8 @@ from shared.utils.participant_sort_key_backfill import (
 
 BASE = datetime(2026, 1, 1)  # naive UTC, like GameParticipant.joined_at
 BASE_US = 1_767_225_600_000_000
+# The legacy position default for rows the host never positioned (SmallInteger max).
+LEGACY_UNPOSITIONED = 32767
 
 
 def _at(seconds: int) -> datetime:
@@ -56,7 +58,7 @@ def _us(seconds: int) -> int:
     return BASE_US + seconds * 1_000_000
 
 
-def _self(pid: str, seconds: int, position: int = UNPOSITIONED_SENTINEL) -> LegacyParticipant:
+def _self(pid: str, seconds: int, position: int = LEGACY_UNPOSITIONED) -> LegacyParticipant:
     return LegacyParticipant(pid, ParticipantType.SELF_ADDED, position, _at(seconds))
 
 

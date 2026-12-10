@@ -36,14 +36,12 @@ from shared.utils.participant_ordering import HOST_OFFSET_US
 def _make_participant(
     discord_id: str,
     position_type: int = ParticipantType.SELF_ADDED,
-    position: int = 0,
     joined_at: datetime.datetime | None = None,
 ) -> MagicMock:
     participant = MagicMock()
     participant.user = MagicMock()
     participant.user.discord_id = discord_id
     participant.position_type = position_type
-    participant.position = position
     participant.joined_at = joined_at or datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
     # Key and selection a real row of this type gets: host-added rows sit in the
     # host tier and count as selected in waitlist mode.
@@ -210,13 +208,12 @@ class TestLeaveGameAndNotify:
         assert len(dropout_rows) == 0
 
     @pytest.mark.asyncio
-    async def test_repositioned_self_added_leave_does_not_enqueue_dropout_dm(
+    async def test_reordered_self_added_leave_does_not_enqueue_dropout_dm(
         self, mock_db: MagicMock
     ) -> None:
-        """A repositioned (explicit small position) SELF_ADDED leaver triggers no dropout DM."""
-        leaver = _make_participant(
-            "leaving-user", position_type=ParticipantType.SELF_ADDED, position=1
-        )
+        """A SELF_ADDED leaver the host dragged into the host tier triggers no dropout DM."""
+        leaver = _make_participant("leaving-user", position_type=ParticipantType.SELF_ADDED)
+        leaver.sort_key = -1
         game = _make_game(max_players=5, host_discord_id="host-discord-id")
         game.participants = [leaver]
 
@@ -235,13 +232,9 @@ class TestLeaveGameAndNotify:
         assert len(dropout_rows) == 0
 
     @pytest.mark.asyncio
-    async def test_converted_role_matched_leave_does_not_enqueue_dropout_dm(
-        self, mock_db: MagicMock
-    ) -> None:
-        """A ROLE_MATCHED participant converted to SELF_ADDED enqueues no dropout DM."""
-        leaver = _make_participant(
-            "leaving-user", position_type=ParticipantType.SELF_ADDED, position=1
-        )
+    async def test_role_matched_leave_does_not_enqueue_dropout_dm(self, mock_db: MagicMock) -> None:
+        """A ROLE_MATCHED leaver, dragged or not, enqueues no dropout DM."""
+        leaver = _make_participant("leaving-user", position_type=ParticipantType.ROLE_MATCHED)
         game = _make_game(
             max_players=5, host_discord_id="host-discord-id", signup_method=SignupMethod.ROLE_BASED
         )

@@ -485,7 +485,6 @@ class TestJoinGame:
         participant.display_name = "StoredName"
         participant.joined_at = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
         participant.position_type = 24000
-        participant.position = 0
         mock_game_service.join_game.return_value = participant
 
         mock_resolver = AsyncMock()

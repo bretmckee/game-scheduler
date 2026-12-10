@@ -47,8 +47,9 @@ class ParticipantResponse(BaseModel):
     )
     joined_at: str = Field(..., description="Join timestamp (UTC ISO)")
     position_type: int = Field(
-        ..., description="Participant type (8000=host-added, 24000=self-added)"
+        ...,
+        description="How the participant was added (8000=host-added, 16000=role-matched, "
+        "24000=self-added); lists are returned in display order",
     )
-    position: int = Field(..., description="Priority within participant type")
 
     model_config = {"from_attributes": True}

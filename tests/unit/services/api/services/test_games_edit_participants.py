@@ -68,7 +68,6 @@ def _row(
         user_id=user.id if user else None,
         display_name=display_name,
         position_type=position_type,
-        position=0,
         sort_key=sort_key,
         is_selected=is_selected,
     )
@@ -395,22 +394,6 @@ async def test_rows_absent_from_payload_keep_their_keys(
     assert absent.sort_key == NOW_US - 10
     assert absent.position_type == ParticipantType.HOST_ADDED
     mock_db.delete.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_legacy_position_written_as_submitted_index(
-    game_service, mock_db, now_us, sample_guild, sample_channel, sample_user
-):
-    """Until the position column is dropped, it mirrors the 1-based submitted index."""
-    game = _game(sample_guild, sample_channel, sample_user)
-    rows = [_row(game.id, NOW_US - i) for i in (30, 20, 10)]
-    game.participants = list(rows)
-
-    await game_service._update_prefilled_participants(
-        game, [_existing(rows[2]), _existing(rows[0]), _existing(rows[1])]
-    )
-
-    assert [rows[2].position, rows[0].position, rows[1].position] == [1, 2, 3]
 
 
 # Origin type is never changed by a drag

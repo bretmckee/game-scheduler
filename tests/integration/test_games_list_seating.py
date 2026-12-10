@@ -42,7 +42,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
+from shared.models.participant import ParticipantType
 from tests.shared.auth_helpers import cleanup_test_session, create_test_session
 from tests.shared.participant_keys import fixture_key_params
 
@@ -64,7 +64,6 @@ def _add_participant(
     *,
     user_row: dict | None,
     position_type: int,
-    position: int,
     joined_at: datetime,
 ) -> str:
     """Insert a linked participant row directly (bypassing RLS) and return its id.
@@ -78,9 +77,9 @@ def _add_participant(
         text(
             "INSERT INTO game_participants "
             "(id, game_session_id, user_id, display_name, joined_at, "
-            "position_type, position, sort_key, is_selected) "
+            "position_type, sort_key, is_selected) "
             "VALUES (:id, :game_session_id, :user_id, NULL, :joined_at, "
-            ":position_type, :position, "
+            ":position_type, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -90,7 +89,6 @@ def _add_participant(
             "user_id": user_row["id"],
             "joined_at": joined_at,
             "position_type": position_type,
-            "position": position,
             **fixture_key_params(position_type),
         },
     )
@@ -225,7 +223,6 @@ async def test_list_endpoint_exposes_confirmed_vs_waitlist_seating(
                 game["id"],
                 user_row=user_a,
                 position_type=int(ParticipantType.SELF_ADDED),
-                position=UNPOSITIONED_SENTINEL,
                 joined_at=base_now - timedelta(hours=5),
             )
             _add_participant(
@@ -233,7 +230,6 @@ async def test_list_endpoint_exposes_confirmed_vs_waitlist_seating(
                 game["id"],
                 user_row=user_b,
                 position_type=int(ParticipantType.SELF_ADDED),
-                position=UNPOSITIONED_SENTINEL,
                 joined_at=base_now - timedelta(hours=4),
             )
             _add_participant(
@@ -241,7 +237,6 @@ async def test_list_endpoint_exposes_confirmed_vs_waitlist_seating(
                 game["id"],
                 user_row=user_c,
                 position_type=int(ParticipantType.SELF_ADDED),
-                position=UNPOSITIONED_SENTINEL,
                 joined_at=base_now - timedelta(hours=3),
             )
 

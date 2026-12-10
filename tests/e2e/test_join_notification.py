@@ -423,8 +423,8 @@ async def test_join_dm_says_waitlist_for_host_selected_with_waitlist(
     await admin_db.execute(
         text(
             "INSERT INTO game_participants "
-            "(id, game_session_id, user_id, position, position_type, sort_key, is_selected) "
-            "VALUES (:id, :game_id, :user_id, :position, :position_type, "
+            "(id, game_session_id, user_id, position_type, sort_key, is_selected) "
+            "VALUES (:id, :game_id, :user_id, :position_type, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -432,7 +432,6 @@ async def test_join_dm_says_waitlist_for_host_selected_with_waitlist(
             "id": participant_id,
             "game_id": game_id,
             "user_id": real_user_id,
-            "position": 5,
             "position_type": int(ParticipantType.SELF_ADDED),
             **fixture_key_params(int(ParticipantType.SELF_ADDED)),
         },

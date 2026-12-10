@@ -264,7 +264,6 @@ def test_export_game_as_participant(app, mock_user, mock_game, mock_get_user_tok
         game_session_id="game-123",
         user_id="123456789",
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
     )
     participant.user = mock_user.user
     mock_game.participants = [participant]
@@ -514,7 +513,6 @@ def test_mint_calendar_token_as_participant(app, mock_user, mock_game, mock_get_
         game_session_id="game-123",
         user_id="123456789",
         position_type=ParticipantType.SELF_ADDED,
-        position=0,
     )
     participant.user = mock_user.user
     mock_game.participants = [participant]

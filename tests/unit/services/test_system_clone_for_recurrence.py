@@ -42,7 +42,6 @@ def confirmed_player():
     p.user_id = "player-uuid"
     p.display_name = None
     p.position_type = participant_model.ParticipantType.HOST_ADDED
-    p.position = 1
     p.sort_key = -31_000_000_000_000_000
     p.is_selected = True
     p.user = MagicMock()
@@ -199,7 +198,6 @@ async def test_system_clone_copies_sort_key_and_selection(
     second.user_id = "second-uuid"
     second.display_name = None
     second.position_type = participant_model.ParticipantType.SELF_ADDED
-    second.position = 2
     second.sort_key = 1_800_000_000_000_000
     second.is_selected = False
     second.user = MagicMock()
@@ -223,7 +221,6 @@ async def test_system_clone_skips_waitlisted_rows(game_service, source_game, con
     overflow.user_id = "overflow-uuid"
     overflow.display_name = None
     overflow.position_type = participant_model.ParticipantType.SELF_ADDED
-    overflow.position = 2
     overflow.sort_key = 1_800_000_000_000_000
     overflow.is_selected = False
     overflow.user = MagicMock()

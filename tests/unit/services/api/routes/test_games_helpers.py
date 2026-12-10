@@ -442,7 +442,6 @@ class TestBuildGameResponseHelpers:
         assert response.display_name == "Host"
         assert response.avatar_url == "http://host.com"
         assert response.position_type == ParticipantType.SELF_ADDED
-        assert response.position == 32767
 
     def test_build_host_response_without_display_data(self, sample_game):
         """Build host response without display data."""
@@ -516,7 +515,6 @@ class TestBuildGameResponse:
             avatar_url=None,
             joined_at="2026-01-01T00:00:00Z",
             position_type=ParticipantType.SELF_ADDED,
-            position=0,
         )
         channels = [{"id": "123456", "name": "general", "type": 0}]
         mock_get_channels.return_value = channels
@@ -556,7 +554,6 @@ def sample_partitioned_participants():
     part1.display_name = "OldName1"
     part1.joined_at = datetime(2026, 1, 15, 10, 0, 0, tzinfo=UTC)
     part1.position_type = ParticipantType.SELF_ADDED
-    part1.position = 1
 
     part2 = MagicMock()
     part2.id = "part2"
@@ -567,7 +564,6 @@ def sample_partitioned_participants():
     part2.display_name = "OldName2"
     part2.joined_at = datetime(2026, 1, 15, 10, 5, 0, tzinfo=UTC)
     part2.position_type = ParticipantType.SELF_ADDED
-    part2.position = 2
 
     partitioned = MagicMock()
     partitioned.all_sorted = [part1, part2]

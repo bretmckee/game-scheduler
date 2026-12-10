@@ -35,6 +35,8 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - alembic/versions/a61c54f6377d_participant_sort_key_not_null.py - Migration 2 (down_revision e9c49444a069): `fill_missing_sort_keys` then `sort_key` SET NOT NULL; downgrade drops NOT NULL only. Verified downgrade -1 / upgrade head round trip (as the admin DB user; the app user cannot ALTER the table).
 - tests/e2e/test_participant_reorder.py - Host reorders three placeholders through the API; the PUT response and the Discord embed both show the saved order.
   - Deviation: the plan put this case in test_waitlist_promotion.py; it is not about the waitlist, so it got its own file.
+- alembic/versions/6f768833308f_drop_participant_position.py (Phase 6) - Migration 3 (down_revision a61c54f6377d): drops `game_participants.position`. Downgrade re-adds it as SMALLINT NOT NULL DEFAULT 32767 and numbers each game's rows 1..n in `sort_key` order (original drag positions and role indexes are not recoverable). Verified downgrade -1 / upgrade head round trip as the admin DB user.
+  - The migration-only backfill module (shared/utils/participant_sort_key_backfill.py) still reads `position` by raw SQL; it only runs at revisions e9c49444a069 and a61c54f6377d, where the column exists (noted in its docstring).
 
 ### Modified
 
@@ -85,6 +87,18 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - tests/e2e/test_join_notification.py, tests/e2e/test_waitlist_promotion.py (Phase 5) - Raw participant INSERTs keyed through `fixture_key_params`.
 - tests/e2e/test_role_based_signup.py - Added `test_role_joiner_bumps_last_confirmed_player_with_demotion_dm`: the main test user holds the only seat as a self-signup in a ROLE_BASED game; Admin Bot A (top priority role) joins, sorts above them, and they receive the demotion DM.
   - Deviation: joins through the API, not a bot button (bots cannot press Discord buttons); the bot button path uses the same `join_participant` and its bump-and-DM is covered by tests/integration/test_button_handler.py.
+
+- shared/models/participant.py (Phase 6) - Removed the `position` column and `UNPOSITIONED_SENTINEL`; `ParticipantType` comments now describe origin only (ordering comes from `sort_key`).
+- shared/schemas/participant.py - Removed `ParticipantResponse.position`; `position_type` description lists all three origins and notes lists come in display order. `ParticipantSeatResponse.position` (1-based seat index) is unchanged.
+- services/api/routes/games.py (Phase 6) - Dropped `position` from participant and host responses and the sentinel import.
+- services/api/services/games.py (Phase 6) - Removed legacy `position` writes from `_apply_payload_row_fields` (now origin and selection only), `_create_participant_records`, `_new_host_added_row`, and the `_capture_old_state` snapshot.
+- shared/services/join_game.py (Phase 6) - Join derives only `position_type` from the role index; `_insert_with_retry` no longer takes `position`.
+- shared/services/game_schedules.py (Phase 6) - Recurrence clone no longer writes `position`.
+- Unit tests (Phase 6) - Dropped `position` from every `GameParticipant`/`ParticipantResponse` fixture and mock and from the `_make_participant` helpers; removed `test_legacy_position_written_as_submitted_index` and the position assertions in `test_create_participant_records_*`, test_join_game_shared.py, and test_games_helpers.py. test_leave_game_shared.py: the "repositioned SELF_ADDED" leave test now drags the leaver into the host tier by key, and the "converted ROLE_MATCHED" test (that conversion no longer exists since Phase 4) now checks that a ROLE_MATCHED leaver gets no dropout DM. test_participant_sort_key_backfill.py uses a local `LEGACY_UNPOSITIONED` constant.
+- Integration and e2e tests (Phase 6) - Raw `INSERT INTO game_participants` statements and helper signatures no longer carry `position`; queries that ordered by `position` order by `sort_key`. test_games_crud.py adoption tests assert the adopted row has a host-tier (negative) key instead of position 1, and the seat-moved setup keys the row at the database clock instead of `position = 10`.
+- tests/integration/test_participant_sort_key_migration.py (Phase 6) - Backfill tests re-add the legacy `position` column for their duration through a `legacy_position_column` fixture (dropped again at teardown); the deferred-constraint tests insert keyed rows directly; added `test_legacy_position_column_is_dropped`.
+- tests/e2e/test_player_removal.py (Phase 6) - Depends on `test_user_discord_user_id` so the users row its `initial_participants` mention creates is deleted at teardown (pre-existing stray-users guard failure, same fix as Phase 4); its removal-DM wait also timed out once in the full run and passed on rerun.
+- tests/e2e/test_role_based_signup.py (Phase 6) - `test_role_based_join_stores_correct_position` became `test_role_based_join_stores_type_and_role_offset_key`: asserts `position_type` and that the stored key is the database clock minus the matched role's offset (within a minute); no-role cases expect no offset.
 
 ### Removed
 

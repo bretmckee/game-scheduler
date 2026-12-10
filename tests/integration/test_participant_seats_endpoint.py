@@ -49,7 +49,7 @@ from sqlalchemy import text
 
 from shared.cache.client import RedisClient
 from shared.cache.keys import CacheKeys
-from shared.models.participant import UNPOSITIONED_SENTINEL, ParticipantType
+from shared.models.participant import ParticipantType
 from tests.shared.auth_helpers import cleanup_test_session, create_test_session
 from tests.shared.participant_keys import fixture_key_params
 
@@ -97,7 +97,6 @@ def _add_participant(
     user_row: dict | None,
     display_name: str | None,
     position_type: int,
-    position: int,
     joined_at: datetime,
 ) -> str:
     """Insert a participant row directly (bypassing RLS) and return its id.
@@ -112,9 +111,9 @@ def _add_participant(
         text(
             "INSERT INTO game_participants "
             "(id, game_session_id, user_id, display_name, joined_at, "
-            "position_type, position, sort_key, is_selected) "
+            "position_type, sort_key, is_selected) "
             "VALUES (:id, :game_session_id, :user_id, :display_name, :joined_at, "
-            ":position_type, :position, "
+            ":position_type, "
             "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint "
             "- :tier_offset, :is_selected)"
         ),
@@ -125,7 +124,6 @@ def _add_participant(
             "display_name": display_name,
             "joined_at": joined_at,
             "position_type": position_type,
-            "position": position,
             **fixture_key_params(position_type),
         },
     )
@@ -254,7 +252,7 @@ async def test_host_sees_linked_users_only_with_consecutive_positions(
 
             # Confirmed window holds [A, placeholder] plus B at max_players=3;
             # C lands on the waitlist - all four rows exist in this order after
-            # sorting by (position_type, position, joined_at).
+            # sorting by sort_key.
             user_a = ctx["member_user_rows"][PLAYER_A_DISCORD_ID]
             user_b = ctx["member_user_rows"][PLAYER_B_DISCORD_ID]
             user_c = ctx["member_user_rows"][PLAYER_C_DISCORD_ID]
@@ -264,7 +262,6 @@ async def test_host_sees_linked_users_only_with_consecutive_positions(
                 user_row=user_a,
                 display_name=None,
                 position_type=int(ParticipantType.HOST_ADDED),
-                position=0,
                 joined_at=base_now - timedelta(hours=5),
             )
             _add_participant(
@@ -273,7 +270,6 @@ async def test_host_sees_linked_users_only_with_consecutive_positions(
                 user_row=None,
                 display_name="TBD slot",
                 position_type=int(ParticipantType.HOST_ADDED),
-                position=1,
                 joined_at=base_now - timedelta(hours=4),
             )
             _add_participant(
@@ -282,7 +278,6 @@ async def test_host_sees_linked_users_only_with_consecutive_positions(
                 user_row=user_b,
                 display_name=None,
                 position_type=int(ParticipantType.SELF_ADDED),
-                position=UNPOSITIONED_SENTINEL,
                 joined_at=base_now - timedelta(hours=3),
             )
             _add_participant(
@@ -291,7 +286,6 @@ async def test_host_sees_linked_users_only_with_consecutive_positions(
                 user_row=user_c,
                 display_name=None,
                 position_type=int(ParticipantType.SELF_ADDED),
-                position=UNPOSITIONED_SENTINEL,
                 joined_at=base_now - timedelta(hours=2),
             )
 
@@ -369,7 +363,6 @@ async def test_placeholders_only_game_returns_empty_seats(
                     user_row=None,
                     display_name=name,
                     position_type=int(ParticipantType.HOST_ADDED),
-                    position=index,
                     joined_at=now - timedelta(minutes=10 * (index + 1)),
                 )
 
@@ -475,7 +468,6 @@ async def test_bot_manager_other_than_host_can_view_seats(
             user_row=user_a,
             display_name=None,
             position_type=int(ParticipantType.HOST_ADDED),
-            position=0,
             joined_at=datetime.now(UTC),
         )
         await _seed_member_projection(
