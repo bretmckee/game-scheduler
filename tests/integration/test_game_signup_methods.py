@@ -641,3 +641,100 @@ def test_host_selected_self_join_rejected_via_api(
         f"got {join_resp.status_code}: {join_resp.text}"
     )
     assert "does not accept self-signups" in join_resp.json()["detail"]
+
+
+def test_role_joiner_bumps_last_confirmed_and_queues_demotion_dm(
+    admin_db_sync,
+    create_user,
+    create_guild,
+    create_channel,
+    create_template,
+    seed_redis_cache,
+    create_authenticated_client,
+):
+    """
+    A priority-role join via the API sorts above a self-signup and DMs the bumped player.
+
+    The joiner's sort_key carries the role offset, so in a full ROLE_BASED game
+    the previously confirmed self-signup falls to the waitlist and a
+    waitlist_demotion send_dm row is queued for them in the same transaction.
+    """
+    test_user = _create_test_user(create_user)
+    test_template = _create_test_template(
+        create_guild, create_channel, create_template, seed_redis_cache, test_user
+    )
+    priority_role_id = "555444333222111000"
+
+    joiner = create_user()
+    confirmed_user = create_user()
+    seed_redis_cache(
+        user_discord_id=joiner["discord_id"],
+        guild_discord_id=test_template["guild_id"],
+        channel_discord_id=test_template["channel_id"],
+        user_roles=[test_template["guild_id"], priority_role_id],
+    )
+
+    bot_manager_client = create_authenticated_client(TEST_DISCORD_TOKEN, TEST_BOT_DISCORD_ID)
+    scheduled_at = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    create_resp = bot_manager_client.post(
+        "/api/v1/games",
+        data={
+            "template_id": test_template["id"],
+            "title": "INT_TEST Role Joiner Bump",
+            "scheduled_at": scheduled_at,
+            "signup_method": SignupMethod.SELF_SIGNUP.value,
+            "max_players": "1",
+        },
+    )
+    assert create_resp.status_code in (200, 201), f"Create failed: {create_resp.text}"
+    game_id = create_resp.json()["id"]
+
+    admin_db_sync.execute(
+        text("UPDATE game_templates SET signup_priority_role_ids = :roles WHERE id = :id"),
+        {"roles": json.dumps([priority_role_id]), "id": test_template["id"]},
+    )
+    admin_db_sync.execute(
+        text("UPDATE game_sessions SET signup_method = :method WHERE id = :id"),
+        {"method": SignupMethod.ROLE_BASED.value, "id": game_id},
+    )
+    confirmed_id = str(_uuid.uuid4())
+    admin_db_sync.execute(
+        text(
+            "INSERT INTO game_participants "
+            "(id, game_session_id, user_id, position, position_type, sort_key) "
+            "VALUES (:id, :game_id, :user_id, 32767, :position_type, "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint)"
+        ),
+        {
+            "id": confirmed_id,
+            "game_id": game_id,
+            "user_id": confirmed_user["id"],
+            "position_type": ParticipantType.SELF_ADDED,
+        },
+    )
+    admin_db_sync.commit()
+
+    joiner_client = create_authenticated_client(PLAYER_FAKE_TOKEN, joiner["discord_id"])
+    join_resp = joiner_client.post(f"/api/v1/games/{game_id}/join")
+    assert join_resp.status_code == 200, f"Join failed: {join_resp.text}"
+
+    rows = admin_db_sync.execute(
+        text(
+            "SELECT user_id, sort_key, position_type FROM game_participants "
+            "WHERE game_session_id = :game_id ORDER BY sort_key"
+        ),
+        {"game_id": game_id},
+    ).fetchall()
+    assert [r.user_id for r in rows] == [joiner["id"], confirmed_user["id"]]
+    assert rows[0].position_type == ParticipantType.ROLE_MATCHED
+
+    dm_rows = admin_db_sync.execute(
+        text(
+            "SELECT discord_id, payload->>'notification_type' AS kind FROM bot_action_queue "
+            "WHERE game_id = :game_id AND action_type = 'send_dm'"
+        ),
+        {"game_id": game_id},
+    ).fetchall()
+    assert [(r.discord_id, r.kind) for r in dm_rows] == [
+        (confirmed_user["discord_id"], "waitlist_demotion")
+    ]

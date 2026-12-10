@@ -233,6 +233,11 @@ class TestJoinGame:
 
         with (
             patch(
+                "services.api.services.games.join_participant",
+                new_callable=AsyncMock,
+                return_value=mock_participant,
+            ),
+            patch(
                 "services.api.services.games.schedule_join_notification",
                 new_callable=AsyncMock,
             ),

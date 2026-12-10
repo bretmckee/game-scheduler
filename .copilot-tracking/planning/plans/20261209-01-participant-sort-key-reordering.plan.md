@@ -54,12 +54,12 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 2.2: Alembic migration 1 (nullable sort_key, is_selected, unique constraint) and model columns
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 52-62)
 
-### [ ] Phase 3: Button joins write sort_key (API and bot)
+### [x] Phase 3: Button joins write sort_key (API and bot)
 
-- [ ] Task 3.1: Shared join function with savepoint retry and transition detection (stub, xfail, implement)
+- [x] Task 3.1: Shared join function with savepoint retry and transition detection (stub, xfail, implement)
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 65-75)
 
-- [ ] Task 3.2: Wire API join_game and bot join handler; update callers and tests
+- [x] Task 3.2: Wire API join_game and bot join handler; update callers and tests
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 76-87)
 
 ### [ ] Phase 4: Editor, create, and clone write sort_key; ordered request schema

@@ -73,6 +73,7 @@ from shared.services.image_storage import (
     release_image,
     store_image,
 )
+from shared.services.join_game import join_participant
 from shared.services.leave_game import leave_game_and_notify
 from shared.utils.games import resolve_max_players
 from shared.utils.participant_sorting import (
@@ -2344,8 +2345,7 @@ class GameService:
         self,
         game_id: str,
         user_discord_id: str,
-        position_type: int = ParticipantType.SELF_ADDED,
-        position: int = 0,
+        user_role_ids: Sequence[str] = (),
     ) -> participant_model.GameParticipant:
         """
         Join game as participant.
@@ -2355,8 +2355,8 @@ class GameService:
         Args:
             game_id: Game session UUID
             user_discord_id: User's Discord ID
-            position_type: Participant priority tier (default SELF_ADDED)
-            position: Position within the tier (default 0)
+            user_role_ids: Guild role ids the user holds, used to rank the join
+                when the game's template lists priority roles
 
         Returns:
             Created participant record
@@ -2423,17 +2423,7 @@ class GameService:
             msg = "This game does not accept self-signups; only the host can add participants"
             raise ValueError(msg)
 
-        # Add participant
-        participant = participant_model.GameParticipant(
-            game_session_id=game_id,
-            user_id=user.id,
-            display_name=None,
-            position_type=position_type,
-            position=position,
-        )
-        self.db.add(participant)
-        await self.db.flush()
-        await self.db.refresh(participant)
+        participant = await join_participant(self.db, game, user, user_role_ids)
 
         # Create delayed join notification schedule
         await schedule_join_notification(

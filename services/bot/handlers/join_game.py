@@ -39,15 +39,17 @@ from services.bot.handlers.utils import (
 )
 from shared.database import get_db_session
 from shared.models.game import GameSession
-from shared.models.participant import UNPOSITIONED_SENTINEL, GameParticipant, ParticipantType
+from shared.models.participant import GameParticipant
 from shared.models.signup_method import SignupMethod
 from shared.models.user import User
 from shared.services.game_metrics import record_game_joined
 from shared.services.game_schedules import schedule_join_notification
+from shared.services.join_game import join_participant
 from shared.utils.games import resolve_max_players
-from shared.utils.participant_sorting import resolve_role_position
 
 logger = logging.getLogger(__name__)
+
+DUPLICATE_JOIN_CONSTRAINT = "unique_game_participant"
 
 
 async def handle_join_game(interaction: discord.Interaction, game_id: str) -> None:
@@ -82,20 +84,13 @@ async def handle_join_game(interaction: discord.Interaction, game_id: str) -> No
         participant_count = result["participant_count"]
 
         role_checker = RoleChecker(bot=interaction.client, db_session=db)
-        position_type, position = await _resolve_bot_role_position(interaction, game, role_checker)
+        user_role_ids = await _resolve_bot_user_role_ids(interaction, game, role_checker)
 
-        # Create participant in database
-        participant = GameParticipant(
-            game_session_id=str(game_id),
-            user_id=user_result.id,
-            position_type=position_type,
-            position=position,
-        )
-        db.add(participant)
         try:
-            await db.commit()
-            await db.refresh(participant)
-        except IntegrityError:
+            participant = await join_participant(db, game, user_result, user_role_ids)
+        except IntegrityError as exc:
+            if DUPLICATE_JOIN_CONSTRAINT not in str(exc.orig):
+                raise
             logger.info("User %s attempted duplicate join for game %s", user_discord_id, game_id)
             return
 
@@ -136,7 +131,7 @@ async def _validate_join_game(db: AsyncSession, game_id: uuid.UUID, user_discord
         - can_join: bool
         - error: str (if can_join is False)
         - user: User
-        - game: GameSession (with template eagerly loaded)
+        - game: GameSession (with template, guild, channel and participants loaded)
         - participant_count: int
     """
     result_game = await db.execute(
@@ -144,6 +139,7 @@ async def _validate_join_game(db: AsyncSession, game_id: uuid.UUID, user_discord
         .options(selectinload(GameSession.template))
         .options(selectinload(GameSession.guild))
         .options(selectinload(GameSession.channel))
+        .options(selectinload(GameSession.participants).selectinload(GameParticipant.user))
         .where(GameSession.id == str(game_id))
     )
     game = result_game.scalar_one_or_none()
@@ -181,15 +177,16 @@ async def _validate_join_game(db: AsyncSession, game_id: uuid.UUID, user_discord
     }
 
 
-async def _resolve_bot_role_position(
+async def _resolve_bot_user_role_ids(
     interaction: discord.Interaction,
     game: GameSession,
     role_checker: RoleChecker,
-) -> tuple[int, int]:
-    """Resolve position_type and position from the interaction payload.
+) -> list[str]:
+    """Return the joiner's guild role ids from the interaction payload.
 
     Extracts role IDs from the Discord member object (zero extra API calls)
-    and seeds the role cache as a side effect.
+    and seeds the role cache as a side effect. Returns [] without reading roles
+    when the template has no priority roles or the user is not a guild member.
 
     Args:
         interaction: Discord interaction containing member role data
@@ -197,15 +194,15 @@ async def _resolve_bot_role_position(
         role_checker: RoleChecker for cache seeding
 
     Returns:
-        (position_type, position) tuple
+        Role ids the user holds, excluding @everyone
     """
     priority_role_ids = (game.template.signup_priority_role_ids or []) if game.template else []
     if not priority_role_ids or not isinstance(interaction.user, discord.Member):
-        return (ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL)
+        return []
 
     guild_discord_id = str(interaction.guild_id)
     user_discord_id = str(interaction.user.id)
     user_role_ids = [str(r.id) for r in interaction.user.roles if str(r.id) != guild_discord_id]
 
     await role_checker.seed_user_roles(user_discord_id, guild_discord_id, user_role_ids)
-    return resolve_role_position(user_role_ids, priority_role_ids)
+    return user_role_ids

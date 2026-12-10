@@ -28,14 +28,18 @@ join/leave handlers running against the real DB.
 Exception-path and pure-guard tests use minimal mocks where no DB is involved.
 """
 
+import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
 import pytest
 from sqlalchemy import text
 
 from services.bot.handlers.button_handler import ButtonHandler
 from shared.database import BotAsyncSessionLocal, bot_engine
+from shared.models.participant import ParticipantType
+from shared.models.signup_method import SignupMethod
 from shared.utils.status_transitions import GameStatus
 
 pytestmark = pytest.mark.integration
@@ -231,3 +235,157 @@ async def test_exception_in_handler_triggers_error_response(
 
     interaction.response.send_message.assert_called_once()
     assert interaction.response.send_message.call_args.kwargs.get("ephemeral") is True
+
+
+# -- sort_key writes through the shared join function ---------------------------
+
+ROLE_GUILD_DISCORD_ID = "700444444444444444"
+PRIORITY_ROLE_ID = "700555555555555555"
+ROLE_JOINER_DISCORD_ID = "700000000000000011"
+CONFIRMED_DISCORD_ID = "700000000000000012"
+BOOKMARK_SORT_KEY = 1_800_000_000_000_000
+
+
+def _make_member_interaction(custom_id: str, discord_user_id: str, role_ids: list[str]):
+    interaction = _make_interaction(custom_id, discord_user_id)
+    member = MagicMock(spec=discord.Member)
+    member.id = int(discord_user_id)
+    member.roles = [MagicMock(id=int(role_id)) for role_id in role_ids]
+    member.send = AsyncMock()
+    interaction.user = member
+    interaction.guild_id = int(ROLE_GUILD_DISCORD_ID)
+    return interaction
+
+
+def _insert_participant(
+    admin_db_sync, game_id: str, user_id: str, sort_key: int | None = None
+) -> None:
+    """Insert a SELF_ADDED participant keyed at ``sort_key`` (default: database now)."""
+    admin_db_sync.execute(
+        text(
+            "INSERT INTO game_participants "
+            "(id, game_session_id, user_id, position, position_type, sort_key) "
+            "VALUES (:id, :game_id, :user_id, 32767, :position_type, "
+            "COALESCE(CAST(:sort_key AS BIGINT), "
+            "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint))"
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "game_id": game_id,
+            "user_id": user_id,
+            "position_type": ParticipantType.SELF_ADDED,
+            "sort_key": sort_key,
+        },
+    )
+    admin_db_sync.commit()
+
+
+@pytest.fixture
+def role_based_game(create_guild, create_channel, create_user, create_template, create_game):
+    guild = create_guild(discord_guild_id=ROLE_GUILD_DISCORD_ID)
+    channel = create_channel(guild_id=guild["id"], discord_channel_id="700666666666666666")
+    host = create_user(discord_user_id="700777777777777777")
+    template = create_template(guild_id=guild["id"], channel_id=channel["id"])
+    return create_game(
+        guild_id=guild["id"],
+        channel_id=channel["id"],
+        host_id=host["id"],
+        template_id=template["id"],
+        title="Role Based Button Join Game",
+        status=GameStatus.SCHEDULED,
+        max_players=1,
+    ) | {"template_id": template["id"]}
+
+
+def _make_role_based(admin_db_sync, game: dict) -> None:
+    admin_db_sync.execute(
+        text("UPDATE game_templates SET signup_priority_role_ids = :roles WHERE id = :id"),
+        {"roles": json.dumps([PRIORITY_ROLE_ID]), "id": game["template_id"]},
+    )
+    admin_db_sync.execute(
+        text("UPDATE game_sessions SET signup_method = :method WHERE id = :id"),
+        {"method": SignupMethod.ROLE_BASED.value, "id": game["id"]},
+    )
+    admin_db_sync.commit()
+
+
+def _patch_role_seeding():
+    return patch(
+        "services.bot.handlers.join_game.RoleChecker.seed_user_roles",
+        new_callable=AsyncMock,
+    )
+
+
+@pytest.mark.asyncio
+async def test_bot_role_joiner_bumps_last_confirmed_and_queues_demotion_dm(
+    handler, role_based_game, create_user, admin_db_sync
+) -> None:
+    """A priority-role button join sorts above a self-signup and DMs the bumped player."""
+    game = role_based_game
+    _make_role_based(admin_db_sync, game)
+    confirmed = create_user(discord_user_id=CONFIRMED_DISCORD_ID)
+    joiner = create_user(discord_user_id=ROLE_JOINER_DISCORD_ID)
+    _insert_participant(admin_db_sync, game["id"], confirmed["id"])
+    interaction = _make_member_interaction(
+        f"join_game_{game['id']}",
+        ROLE_JOINER_DISCORD_ID,
+        [ROLE_GUILD_DISCORD_ID, PRIORITY_ROLE_ID],
+    )
+
+    with _patch_join_db(), _patch_role_seeding():
+        await handler.handle_interaction(interaction)
+
+    rows = admin_db_sync.execute(
+        text(
+            "SELECT user_id, position_type FROM game_participants "
+            "WHERE game_session_id = :game_id ORDER BY sort_key"
+        ),
+        {"game_id": game["id"]},
+    ).fetchall()
+    assert [r.user_id for r in rows] == [joiner["id"], confirmed["id"]]
+    assert rows[0].position_type == ParticipantType.ROLE_MATCHED
+
+    dm_rows = admin_db_sync.execute(
+        text(
+            "SELECT discord_id, payload->>'notification_type' AS kind FROM bot_action_queue "
+            "WHERE game_id = :game_id AND action_type = 'send_dm'"
+        ),
+        {"game_id": game["id"]},
+    ).fetchall()
+    assert [(r.discord_id, r.kind) for r in dm_rows] == [
+        (CONFIRMED_DISCORD_ID, "waitlist_demotion")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bot_join_sort_key_collision_retries_below_bookmark(
+    handler, test_game, create_user, admin_db_sync
+) -> None:
+    """A join whose key equals an existing row's key commits one microsecond below it."""
+    game = test_game["game"]
+    bookmark = create_user(discord_user_id=CONFIRMED_DISCORD_ID)
+    joiner = create_user(discord_user_id=JOIN_DISCORD_ID)
+    _insert_participant(admin_db_sync, game["id"], bookmark["id"], BOOKMARK_SORT_KEY)
+    interaction = _make_interaction(f"join_game_{game['id']}", JOIN_DISCORD_ID)
+
+    with (
+        _patch_join_db(),
+        patch(
+            "shared.services.join_game.database_now_us",
+            new_callable=AsyncMock,
+            return_value=BOOKMARK_SORT_KEY,
+        ),
+    ):
+        await handler.handle_interaction(interaction)
+
+    rows = admin_db_sync.execute(
+        text(
+            "SELECT user_id, sort_key FROM game_participants "
+            "WHERE game_session_id = :game_id ORDER BY sort_key"
+        ),
+        {"game_id": game["id"]},
+    ).fetchall()
+    assert [(r.user_id, r.sort_key) for r in rows] == [
+        (bookmark["id"], BOOKMARK_SORT_KEY),
+        (joiner["id"], BOOKMARK_SORT_KEY + 1),
+    ]

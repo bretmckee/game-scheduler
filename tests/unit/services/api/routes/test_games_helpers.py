@@ -42,7 +42,7 @@ from services.api.routes.games import (
     _process_image_upload,
     _render_text_fields,
     _resolve_display_data,
-    _resolve_join_position,
+    _resolve_join_role_ids,
     _resolve_participant_display,
 )
 from shared.models.participant import ParticipantType
@@ -1015,48 +1015,42 @@ class TestRenderTextFields:
         assert description == ":wave: <@111|Alice> in <#222|lfg>"
 
 
-class TestResolveJoinPosition:
+class TestResolveJoinRoleIds:
     @pytest.mark.asyncio
-    async def test_returns_self_added_when_no_template(self):
-        """Returns (SELF_ADDED, 32767) when game has no template."""
+    async def test_returns_no_roles_when_no_template(self):
+        """Returns [] without a role lookup when the game has no template."""
         game = MagicMock()
         game.template = None
+        role_service = MagicMock()
+        role_service.get_user_role_ids = AsyncMock()
 
-        position_type, position = await _resolve_join_position(game, "discord-123", MagicMock())
-
-        assert position_type == ParticipantType.SELF_ADDED
-        assert position == 32767
+        assert await _resolve_join_role_ids(game, "discord-123", role_service) == []
+        role_service.get_user_role_ids.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_returns_self_added_when_template_has_no_priority_roles(self):
-        """Returns (SELF_ADDED, 32767) when template exists but has no priority role IDs."""
+    async def test_returns_no_roles_when_template_has_no_priority_roles(self):
+        """Returns [] without a role lookup when the template lists no priority roles."""
         game = MagicMock()
         game.template.signup_priority_role_ids = []
+        role_service = MagicMock()
+        role_service.get_user_role_ids = AsyncMock()
 
-        position_type, position = await _resolve_join_position(game, "discord-123", MagicMock())
-
-        assert position_type == ParticipantType.SELF_ADDED
-        assert position == 32767
+        assert await _resolve_join_role_ids(game, "discord-123", role_service) == []
+        role_service.get_user_role_ids.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @patch("services.api.routes.games._resolve_role_position_for_user", new_callable=AsyncMock)
-    async def test_delegates_to_role_position_resolver_when_priority_roles_set(self, mock_resolver):
-        """Calls _resolve_role_position_for_user with the correct arguments."""
+    async def test_fetches_user_roles_when_priority_roles_set(self):
+        """Looks up the joiner's guild roles when the template lists priority roles."""
         game = MagicMock()
         game.template.signup_priority_role_ids = ["role-1", "role-2"]
         game.guild.guild_id = "discord-guild-123"
-        mock_resolver.return_value = (ParticipantType.ROLE_MATCHED, 1)
-        mock_role_service = MagicMock()
+        role_service = MagicMock()
+        role_service.get_user_role_ids = AsyncMock(return_value=["role-2", "other"])
 
-        position_type, position = await _resolve_join_position(
-            game, "discord-123", mock_role_service
-        )
+        result = await _resolve_join_role_ids(game, "discord-123", role_service)
 
-        mock_resolver.assert_awaited_once_with(
-            ["role-1", "role-2"], "discord-123", "discord-guild-123", mock_role_service
-        )
-        assert position_type == ParticipantType.ROLE_MATCHED
-        assert position == 1
+        role_service.get_user_role_ids.assert_awaited_once_with("discord-123", "discord-guild-123")
+        assert result == ["role-2", "other"]
 
 
 class TestResolveParticipantDisplay:

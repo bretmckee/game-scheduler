@@ -27,8 +27,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
-from services.bot.handlers.join_game import _resolve_bot_role_position, _validate_join_game
-from shared.models.participant import ParticipantType
+from services.bot.handlers.join_game import _resolve_bot_user_role_ids, _validate_join_game
 from shared.models.signup_method import SignupMethod
 
 
@@ -82,38 +81,38 @@ class TestValidateJoinGame:
         assert "does not accept self-signups" in result["error"]
 
 
-class TestResolveBotRolePosition:
-    """Tests for _resolve_bot_role_position."""
+class TestResolveBotUserRoleIds:
+    """Tests for _resolve_bot_user_role_ids."""
 
     @pytest.mark.asyncio
-    async def test_no_priority_roles_returns_self_added(self):
-        """Empty priority list skips role resolution and returns SELF_ADDED."""
+    async def test_no_priority_roles_returns_no_roles(self):
+        """Empty priority list skips role resolution."""
         interaction = MagicMock()
         game = _make_game(priority_role_ids=[])
-        result = await _resolve_bot_role_position(interaction, game, _make_role_checker())
-        assert result == (ParticipantType.SELF_ADDED, 32767)
+        result = await _resolve_bot_user_role_ids(interaction, game, _make_role_checker())
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_no_template_returns_self_added(self):
-        """Missing template returns SELF_ADDED without error."""
+    async def test_no_template_returns_no_roles(self):
+        """Missing template returns no roles without error."""
         interaction = MagicMock()
-        result = await _resolve_bot_role_position(
+        result = await _resolve_bot_user_role_ids(
             interaction, _make_game_no_template(), _make_role_checker()
         )
-        assert result == (ParticipantType.SELF_ADDED, 32767)
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_non_member_interaction_returns_self_added(self):
-        """DM / non-guild interaction (User, not Member) returns SELF_ADDED."""
+    async def test_non_member_interaction_returns_no_roles(self):
+        """DM / non-guild interaction (User, not Member) returns no roles."""
         interaction = MagicMock()
         interaction.user = MagicMock(spec=discord.User)  # not a Member
         game = _make_game(priority_role_ids=["role_a"])
-        result = await _resolve_bot_role_position(interaction, game, _make_role_checker())
-        assert result == (ParticipantType.SELF_ADDED, 32767)
+        result = await _resolve_bot_user_role_ids(interaction, game, _make_role_checker())
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_member_with_matching_role_returns_role_matched(self):
-        """Guild member whose roles match the priority list gets ROLE_MATCHED."""
+    async def test_member_roles_are_returned_and_seeded(self):
+        """Guild member's role ids are returned and seeded into the role cache."""
         guild_id = "999"
         role_a_id = "111"
 
@@ -129,9 +128,9 @@ class TestResolveBotRolePosition:
         game = _make_game(priority_role_ids=[role_a_id])
         checker = _make_role_checker()
 
-        result = await _resolve_bot_role_position(interaction, game, checker)
+        result = await _resolve_bot_user_role_ids(interaction, game, checker)
 
-        assert result == (ParticipantType.ROLE_MATCHED, 0)
+        assert result == [role_a_id]
         checker.seed_user_roles.assert_called_once_with("42", guild_id, [role_a_id])
 
     @pytest.mark.asyncio
@@ -155,14 +154,14 @@ class TestResolveBotRolePosition:
         game = _make_game(priority_role_ids=[role_a_id])
         checker = _make_role_checker()
 
-        result = await _resolve_bot_role_position(interaction, game, checker)
+        result = await _resolve_bot_user_role_ids(interaction, game, checker)
 
-        assert result == (ParticipantType.ROLE_MATCHED, 0)
+        assert result == [role_a_id]
         checker.seed_user_roles.assert_called_once_with("42", guild_id, [role_a_id])
 
     @pytest.mark.asyncio
-    async def test_member_with_no_matching_role_returns_self_added(self):
-        """Guild member whose roles don't match any priority role gets SELF_ADDED."""
+    async def test_member_roles_returned_even_without_priority_match(self):
+        """Matching against the priority list is left to the shared join function."""
         guild_id = "999"
 
         mock_role = MagicMock()
@@ -177,7 +176,7 @@ class TestResolveBotRolePosition:
         game = _make_game(priority_role_ids=["111", "222"])
         checker = _make_role_checker()
 
-        result = await _resolve_bot_role_position(interaction, game, checker)
+        result = await _resolve_bot_user_role_ids(interaction, game, checker)
 
-        assert result == (ParticipantType.SELF_ADDED, 32767)
+        assert result == ["777"]
         checker.seed_user_roles.assert_called_once_with("42", "999", ["777"])

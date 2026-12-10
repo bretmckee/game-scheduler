@@ -29,6 +29,7 @@ from uuid import uuid4
 
 import discord
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from services.bot.handlers.join_game import handle_join_game
 from shared.models.game import GameSession
@@ -115,6 +116,26 @@ def _make_mock_db(mock_game: MagicMock) -> MagicMock:
     return mock_db
 
 
+@pytest.fixture(autouse=True)
+def mock_join_participant():
+    participant = MagicMock()
+    participant.id = str(uuid4())
+    with patch(
+        "services.bot.handlers.join_game.join_participant",
+        new_callable=AsyncMock,
+        return_value=participant,
+    ) as mock:
+        yield mock
+
+
+def _integrity_error(constraint: str) -> IntegrityError:
+    return IntegrityError(
+        "INSERT INTO game_participants ...",
+        {},
+        Exception(f'duplicate key value violates unique constraint "{constraint}"'),
+    )
+
+
 def _patch_db(mock_db: MagicMock) -> MagicMock:
     ctx = MagicMock()
     ctx.__aenter__ = AsyncMock(return_value=mock_db)
@@ -173,3 +194,57 @@ async def test_join_game_records_shared_join_metric(mock_game, mock_interaction,
         await handle_join_game(mock_interaction, game_id)
 
     mock_record.assert_called_once_with("bot")
+
+
+@pytest.mark.asyncio
+async def test_join_game_delegates_to_shared_join(
+    mock_game, mock_interaction, game_id, mock_join_participant
+):
+    """The handler inserts through join_participant with the validated game and user."""
+    mock_db = _make_mock_db(mock_game)
+
+    with _patch_db(mock_db):
+        await handle_join_game(mock_interaction, game_id)
+
+    mock_join_participant.assert_awaited_once()
+    db_arg, game_arg, user_arg, role_ids_arg = mock_join_participant.await_args.args
+    assert db_arg is mock_db
+    assert game_arg is mock_game
+    assert isinstance(user_arg, User)
+    assert role_ids_arg == []
+    mock_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_join_game_duplicate_participant_is_silently_ignored(
+    mock_game, mock_interaction, game_id, mock_join_participant
+):
+    """A unique_game_participant violation is a duplicate join: no commit, no refresh."""
+    mock_db = _make_mock_db(mock_game)
+    mock_join_participant.side_effect = _integrity_error("unique_game_participant")
+
+    with (
+        _patch_db(mock_db),
+        patch("services.bot.handlers.join_game.record_game_joined") as mock_record,
+    ):
+        await handle_join_game(mock_interaction, game_id)
+
+    mock_db.commit.assert_not_awaited()
+    mock_record.assert_not_called()
+    assert not [
+        c for c in mock_db.execute.call_args_list if "message_refresh_queue" in str(c.args[0])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_join_game_other_integrity_error_propagates(
+    mock_game, mock_interaction, game_id, mock_join_participant
+):
+    """Any other IntegrityError (e.g. exhausted sort-key retries) is not a duplicate join."""
+    mock_db = _make_mock_db(mock_game)
+    mock_join_participant.side_effect = _integrity_error("unique_game_sort_key")
+
+    with _patch_db(mock_db), pytest.raises(IntegrityError, match="unique_game_sort_key"):
+        await handle_join_game(mock_interaction, game_id)
+
+    mock_db.commit.assert_not_awaited()

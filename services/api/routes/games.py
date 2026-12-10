@@ -161,21 +161,20 @@ async def _is_pending_and_hidden(
     return not can_manage
 
 
-async def _resolve_join_position(
+async def _resolve_join_role_ids(
     game: game_model.GameSession,
     discord_id: str,
     role_service: roles_module.RoleVerificationService,
-) -> tuple[int, int]:
-    """Determine the queue position and type for a user joining a game."""
+) -> list[str]:
+    """Return the joiner's guild role ids, or [] when the template has no priority roles.
+
+    The cache is warmed by verify_game_access before this is called, so the
+    lookup is typically a cache hit with no extra Discord API call.
+    """
     priority_role_ids = (game.template.signup_priority_role_ids or []) if game.template else []
     if not priority_role_ids:
-        return ParticipantType.SELF_ADDED, UNPOSITIONED_SENTINEL
-    return await _resolve_role_position_for_user(
-        priority_role_ids,
-        discord_id,
-        game.guild.guild_id,
-        role_service,
-    )
+        return []
+    return await role_service.get_user_role_ids(discord_id, game.guild.guild_id)
 
 
 async def _resolve_participant_display(
@@ -379,30 +378,6 @@ def _handle_game_operation_errors(
         status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail=f"Unexpected error type: {type(e).__name__}",
     ) from e
-
-
-async def _resolve_role_position_for_user(
-    priority_role_ids: list[str],
-    user_discord_id: str,
-    guild_discord_id: str,
-    role_service: roles_module.RoleVerificationService,
-) -> tuple[int, int]:
-    """Fetch user role IDs from cache and resolve priority position.
-
-    The cache is warmed by verify_game_access before this is called, so this
-    is typically a cache hit with no extra Discord API call.
-
-    Args:
-        priority_role_ids: Ordered role IDs from the game template
-        user_discord_id: Joining user's Discord ID
-        guild_discord_id: Discord guild snowflake ID
-        role_service: Role verification service for cache access
-
-    Returns:
-        (position_type, position) tuple from resolve_role_position
-    """
-    user_role_ids = await role_service.get_user_role_ids(user_discord_id, guild_discord_id)
-    return participant_sorting.resolve_role_position(user_role_ids, priority_role_ids)
 
 
 @router.post(
@@ -1090,15 +1065,14 @@ async def join_game(
     )
 
     try:
-        position_type, position = await _resolve_join_position(
+        user_role_ids = await _resolve_join_role_ids(
             game, current_user.user.discord_id, role_service
         )
 
         participant = await game_service.join_game(
             game_id=game_id,
             user_discord_id=current_user.user.discord_id,
-            position_type=position_type,
-            position=position,
+            user_role_ids=user_role_ids,
         )
         record_game_joined("api")
 

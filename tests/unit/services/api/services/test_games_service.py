@@ -2574,12 +2574,22 @@ async def test_join_game_success(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
+    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
 
-    await game_service.join_game(game_id=game_id, user_discord_id=new_user.discord_id)
+    with patch(
+        "services.api.services.games.join_participant",
+        new_callable=AsyncMock,
+        return_value=joined,
+    ) as mock_join:
+        result = await game_service.join_game(
+            game_id=game_id, user_discord_id=new_user.discord_id, user_role_ids=["role-1"]
+        )
 
+    mock_join.assert_awaited_once_with(mock_db, mock_game, new_user, ["role-1"])
+    assert result is joined
+    # schedule_join_notification flushes the join-notification row
     mock_db.add.assert_called()
-    # Flush is called twice: once for participant ID, once in schedule_join_notification
-    assert mock_db.flush.call_count == 2
+    assert mock_db.flush.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -2681,10 +2691,19 @@ async def test_join_game_self_signup_succeeds_past_max_players(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
+    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
 
-    participant = await game_service.join_game(game_id=game_id, user_discord_id=new_user.discord_id)
+    with patch(
+        "services.api.services.games.join_participant",
+        new_callable=AsyncMock,
+        return_value=joined,
+    ) as mock_join:
+        participant = await game_service.join_game(
+            game_id=game_id, user_discord_id=new_user.discord_id
+        )
 
-    assert participant.position_type == ParticipantType.SELF_ADDED
+    mock_join.assert_awaited_once_with(mock_db, mock_game, new_user, ())
+    assert participant is joined
 
 
 @pytest.mark.asyncio
@@ -2792,12 +2811,19 @@ async def test_join_game_host_selected_with_waitlist_self_join_succeeds(
     mock_db.flush = AsyncMock()
 
     mock_participant_resolver.ensure_user_exists = AsyncMock(return_value=new_user)
+    joined = participant_model.GameParticipant(id=str(uuid.uuid4()), user_id=new_user.id)
 
-    participant = await game_service.join_game(game_id=game_id, user_discord_id=new_user.discord_id)
+    with patch(
+        "services.api.services.games.join_participant",
+        new_callable=AsyncMock,
+        return_value=joined,
+    ) as mock_join:
+        participant = await game_service.join_game(
+            game_id=game_id, user_discord_id=new_user.discord_id
+        )
 
-    # Self-joins for HOST_SELECTED_WITH_WAITLIST games always land on the
-    # waitlist (SELF_ADDED); the host promotes them to HOST_ADDED later.
-    assert participant.position_type == ParticipantType.SELF_ADDED
+    mock_join.assert_awaited_once_with(mock_db, mock_game, new_user, ())
+    assert participant is joined
 
 
 @pytest.mark.asyncio
