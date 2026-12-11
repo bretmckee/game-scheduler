@@ -23,11 +23,6 @@
 
 cd "$(dirname "$0")/.."
 
-COVERAGE_MODE=false
-if [[ "${1:-}" == "--coverage" ]]; then
-    COVERAGE_MODE=true
-fi
-
 PYTEST_ARGS=(
     tests/unit
     --timeout=30
@@ -35,30 +30,14 @@ PYTEST_ARGS=(
     -qq
 )
 
-if [[ "$COVERAGE_MODE" == "true" ]]; then
-    cp .testmondata .testmondata.pre-run 2>/dev/null || true
+if [[ "${1:-}" == "--coverage" ]]; then
+    PYTEST_ARGS+=(-p no:randomly --cov --cov-report=xml '--cov-report=')
+fi
 
-    output=$(uv run pytest "${PYTEST_ARGS[@]}" \
-        --testmon \
-        -p no:randomly \
-        --cov \
-        --cov-report=xml \
-        '--cov-report=' 2>&1)
-    rc=$?
+output=$(uv run pytest "${PYTEST_ARGS[@]}" 2>&1)
+rc=$?
 
-    if [[ $rc -ne 0 ]]; then
-        echo "$output"
-        mv .testmondata.pre-run .testmondata 2>/dev/null || rm -f .testmondata
-        exit $rc
-    fi
-
-    rm -f .testmondata.pre-run
-else
-    output=$(uv run pytest "${PYTEST_ARGS[@]}" --testmon-nocollect 2>&1)
-    rc=$?
-
-    if [[ $rc -ne 0 ]]; then
-        echo "$output"
-        exit $rc
-    fi
+if [[ $rc -ne 0 ]]; then
+    echo "$output"
+    exit $rc
 fi
