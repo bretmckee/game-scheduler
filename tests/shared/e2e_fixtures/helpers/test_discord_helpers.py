@@ -493,6 +493,7 @@ class TestDMTypeEnum:
     def test_enum_iteration(self):
         """Should support iteration."""
         types = list(DMType)
-        assert len(types) == 9
+        assert len(types) == 10
         assert DMType.REMINDER in types
+        assert DMType.DEMOTION in types
         assert DMType.GAME_UPDATED in types

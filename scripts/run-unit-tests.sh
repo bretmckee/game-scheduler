@@ -23,10 +23,10 @@
 
 cd "$(dirname "$0")/.."
 
+# Match CI: pyproject.toml's testpaths and addopts select every non-integration,
+# non-e2e test under tests/, including tests/shared.
 PYTEST_ARGS=(
-    tests/unit
     --timeout=30
-    '--override-ini=addopts='
     -qq
 )
 
