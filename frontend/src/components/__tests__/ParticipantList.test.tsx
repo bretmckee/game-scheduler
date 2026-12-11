@@ -31,7 +31,6 @@ const makeParticipant = (overrides: Partial<Participant>): Participant => ({
   display_name: 'Kallisti',
   joined_at: '2025-01-01T00:00:00Z',
   position_type: ParticipantType.SELF_ADDED,
-  position: 0,
   ...overrides,
 });
 

@@ -63,7 +63,6 @@ const gameFixture = (can_manage: boolean) => ({
     avatar_url: null,
     joined_at: '2026-01-01T00:00:00Z',
     position_type: 24000,
-    position: 0,
   },
   reminder_minutes: null,
   notify_role_ids: null,

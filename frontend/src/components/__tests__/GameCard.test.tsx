@@ -56,7 +56,6 @@ const mockGame: GameSession = {
     avatar_url: 'https://cdn.discordapp.com/avatars/123456789/abc123.png',
     joined_at: '2025-12-20T10:00:00Z',
     position_type: ParticipantType.SELF_ADDED,
-    position: 0,
   },
   reminder_minutes: [60, 15],
   notify_role_ids: null,
@@ -487,7 +486,6 @@ describe('GameCard - Join/Leave Functionality', () => {
           avatar_url: null,
           joined_at: '2025-12-20T11:00:00Z',
           position_type: ParticipantType.SELF_ADDED,
-          position: 1,
         },
       ],
     };

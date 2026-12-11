@@ -38,6 +38,9 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - alembic/versions/6f768833308f_drop_participant_position.py (Phase 6) - Migration 3 (down_revision a61c54f6377d): drops `game_participants.position`. Downgrade re-adds it as SMALLINT NOT NULL DEFAULT 32767 and numbers each game's rows 1..n in `sort_key` order (original drag positions and role indexes are not recoverable). Verified downgrade -1 / upgrade head round trip as the admin DB user.
   - The migration-only backfill module (shared/utils/participant_sort_key_backfill.py) still reads `position` by raw SQL; it only runs at revisions e9c49444a069 and a61c54f6377d, where the column exists (noted in its docstring).
 
+- frontend/src/utils/participantPayload.ts (Phase 7) - `buildParticipantsPayload` sends every filled row in screen order as `{participant_id}` or `{mention}` items (in-place edited rows as a new mention), or `{confirmed, waitlist}` split at the confirmed slots in waitlist mode; returns null when there is nothing to send. `confirmedSlotCount` is the player cap, or the confirmed count if the game is over-filled. `isReplacedParticipant` moved here from EditGame.tsx.
+- frontend/src/utils/**tests**/participantPayload.test.ts - Payload order, blank/open-slot skipping, edited rows, the waitlist split, and slot counts.
+
 ### Modified
 
 - shared/schemas/template.py - Renamed `_MAX_PRIORITY_ROLES` to public `MAX_PRIORITY_ROLES` so ordering code can share it.
@@ -100,7 +103,20 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - tests/e2e/test_player_removal.py (Phase 6) - Depends on `test_user_discord_user_id` so the users row its `initial_participants` mention creates is deleted at teardown (pre-existing stray-users guard failure, same fix as Phase 4); its removal-DM wait also timed out once in the full run and passed on rerun.
 - tests/e2e/test_role_based_signup.py (Phase 6) - `test_role_based_join_stores_correct_position` became `test_role_based_join_stores_type_and_role_offset_key`: asserts `position_type` and that the stored key is the database clock minus the matched role's offset (within a minute); no-role cases expect no offset.
 
+- frontend/src/pages/EditGame.tsx (Phase 7) - Both Save and Save and Archive send the ordered payload through one `appendParticipantsPayload` helper (two lists when the form's signup method is HOST_SELECTED_WITH_WAITLIST). The disturbed-prefix logic is gone.
+- frontend/src/components/GameForm.tsx - `buildParticipantList` shows the API order unsorted (the HOST_ADDED-first sort is removed). Every row's `isReadOnly` comes from its origin (`position_type !== HOST_ADDED`), in waitlist mode too, because selection no longer changes the type. Passes `confirmedSlots` to the list in waitlist mode.
+- frontend/src/components/EditableParticipantList.tsx - Removed `isExplicitlyPositioned` and `preFillPosition` (order is the array order). New optional `confirmedSlots` prop: removing a confirmed player leaves an open slot, so nobody below is promoted by accident. Add Participant fills the first open confirmed slot (as before, a host-added player in a game with room is confirmed), else appends. An open slot pushed below the confirmed slots is dropped. Open slots carry `data-testid="open-slot"`.
+  - Interface detail beyond the plan: in waitlist mode, rows in the first `confirmedSlotCount` entries (open slots count as seats) go to `confirmed` and the rest to `waitlist`. This is the screen-order rule the future cutoff divider will draw.
+- frontend/src/types/index.ts - Dropped `Participant.position`; `ParticipantType` enum kept for origin labels.
+- Frontend tests (Phase 7) - `position` dropped from every Participant fixture. EditGame.test.tsx payload tests rewritten for ordered items: API order is unchanged when nothing moved, full screen order after a drag, departed rows kept by id, new mention at the bottom, ROLE_MATCHED drag, plus waitlist mode (split at confirmed slots, a waitlist drag never changes the confirmed set, removal leaves an open slot, add fills an open slot). EditGame.archiveBranches.test.tsx asserts exact items. GameForm.test.tsx asserts the form shows API order unsorted and that changing the signup method adds or removes open slots. EditableParticipantList.test.tsx covers the confirmed-slot remove, add, and prune behaviour.
+
+### Follow-up (out of scope, Task 7.2)
+
+- Editor cutoff divider at `max_players` in waitlist mode, plus a client-side confirmation on Save listing who will be promoted or demoted (and DM'd). Show it only when the confirmed set changed. This is now possible because screen order equals saved order. A backend dry run was judged not worth it.
+
 ### Removed
+
+- frontend/src/pages/EditGame.tsx (Phase 7) - `buildParticipantsPayload` (disturbed prefix with positions) and the local `isReplacedParticipant`.
 
 - tests/unit/services/api/services/test_participant_creation_order.py - Deleted; it only asserted that Python sorts increasing timestamps, an assumption ordering no longer relies on (create keys are covered in test_games_service.py).
 - tests/unit/api/services/test_games.py - Removed `TestUpdatePrefilledParticipants` and `TestAddNewMentions` (the functions are gone; scenarios moved to test_games_edit_participants.py).

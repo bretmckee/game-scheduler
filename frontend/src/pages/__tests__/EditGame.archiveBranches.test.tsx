@@ -60,7 +60,6 @@ describe('EditGame - handleSaveAndArchive optional field branches', () => {
     display_name: 'User X',
     joined_at: '2025-01-01T00:00:00Z',
     position_type: ParticipantType.HOST_ADDED,
-    position: 1,
   };
 
   const baseGame: GameSession = {
@@ -84,7 +83,6 @@ describe('EditGame - handleSaveAndArchive optional field branches', () => {
       display_name: 'Test Host',
       joined_at: '2025-01-01T00:00:00Z',
       position_type: ParticipantType.SELF_ADDED,
-      position: 0,
     },
     reminder_minutes: [],
     notify_role_ids: [],
@@ -202,16 +200,15 @@ describe('EditGame - handleSaveAndArchive optional field branches', () => {
         {
           id: 'real-participant-id',
           mention: '@Player (Player#1234)',
-          preFillPosition: 1,
-          isExplicitlyPositioned: true,
         },
       ],
     });
 
     await waitFor(() => {
       const putFormData = vi.mocked(apiClient.put).mock.calls[0]?.[1] as FormData;
-      const participants = putFormData.get('participants') as string;
-      expect(participants).toContain('real-participant-id');
+      expect(JSON.parse(putFormData.get('participants') as string)).toEqual([
+        { participant_id: 'real-participant-id' },
+      ]);
       const removed = putFormData.get('removed_participant_ids') as string;
       expect(removed).toContain('participant-to-remove');
     });
@@ -228,17 +225,15 @@ describe('EditGame - handleSaveAndArchive optional field branches', () => {
         {
           id: 'temp-abc123',
           mention: '@NewPlayer',
-          preFillPosition: 1,
-          isExplicitlyPositioned: true,
         },
       ],
     });
 
     await waitFor(() => {
       const putFormData = vi.mocked(apiClient.put).mock.calls[0]?.[1] as FormData;
-      const participants = putFormData.get('participants') as string;
-      expect(participants).toContain('@NewPlayer');
-      expect(participants).not.toContain('temp-');
+      expect(JSON.parse(putFormData.get('participants') as string)).toEqual([
+        { mention: '@NewPlayer' },
+      ]);
     });
   });
 

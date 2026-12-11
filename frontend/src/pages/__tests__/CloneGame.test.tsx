@@ -92,7 +92,6 @@ describe('CloneGame', () => {
     display_name: 'ExistingPlayer',
     joined_at: '2026-01-01T00:00:00Z',
     position_type: ParticipantType.SELF_ADDED,
-    position: 0,
   };
 
   // Relative to now so the cloned date stays in the future and the form allows submit.
@@ -119,7 +118,6 @@ describe('CloneGame', () => {
       display_name: 'Test Host',
       joined_at: '2026-01-01T00:00:00Z',
       position_type: ParticipantType.SELF_ADDED,
-      position: 0,
     },
     reminder_minutes: [],
     notify_role_ids: [],
@@ -310,7 +308,6 @@ describe('CloneGame', () => {
         display_name: 'ConfirmedPlayer',
         joined_at: '2026-01-01T00:00:00Z',
         position_type: ParticipantType.SELF_ADDED,
-        position: 0,
       };
       const waitlistedParticipant = {
         id: 'waitlisted1',
@@ -320,7 +317,6 @@ describe('CloneGame', () => {
         display_name: 'WaitlistedPlayer',
         joined_at: '2026-01-01T00:00:00Z',
         position_type: ParticipantType.SELF_ADDED,
-        position: 1,
       };
       const waitlistGame: GameSession = {
         ...mockGame,

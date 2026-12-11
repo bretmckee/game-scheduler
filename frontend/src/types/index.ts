@@ -138,7 +138,6 @@ export interface Participant {
   avatar_url?: string | null;
   joined_at: string;
   position_type: number;
-  position: number;
 }
 
 // NOTE: Mirrors shared/schemas/game.py (ParticipantSeatResponse /

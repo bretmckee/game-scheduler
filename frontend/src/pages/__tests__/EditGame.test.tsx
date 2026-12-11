@@ -72,7 +72,6 @@ describe('EditGame', () => {
       display_name: 'Test Host',
       joined_at: '2025-01-01T00:00:00Z',
       position_type: ParticipantType.SELF_ADDED,
-      position: 0,
     },
     reminder_minutes: [60, 15],
     notify_role_ids: [],
@@ -861,10 +860,9 @@ describe('EditGame', () => {
     display_name: name,
     joined_at: joinedAt,
     position_type: ParticipantType.SELF_ADDED,
-    position: 32767,
   });
 
-  const hostAddedPlaceholder = (id: string, name: string, position: number): Participant => ({
+  const hostAddedPlaceholder = (id: string, name: string): Participant => ({
     id,
     game_session_id: 'game123',
     user_id: null,
@@ -872,24 +870,16 @@ describe('EditGame', () => {
     display_name: name,
     joined_at: '2025-01-01T00:00:00Z',
     position_type: ParticipantType.HOST_ADDED,
-    position,
   });
 
-  it('replaces an edited placeholder with a new participant instead of silently keeping the old name', async () => {
-    const gameWithPlaceholder: GameSession = {
-      ...mockGame,
-      participants: [hostAddedPlaceholder('placeholder1', 'Guest Player', 1)],
-    };
-
+  const renderEditGameWith = (game: GameSession) => {
     vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithPlaceholder });
+      if (url.includes('/games/')) return Promise.resolve({ data: game });
       if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
       if (url.includes('/roles')) return Promise.resolve({ data: [] });
       return Promise.reject(new Error('Unknown URL'));
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithPlaceholder });
-
-    const user = userEvent.setup();
+    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: game });
 
     render(
       <AuthContext.Provider value={mockAuthContextValue}>
@@ -898,184 +888,65 @@ describe('EditGame', () => {
         </BrowserRouter>
       </AuthContext.Provider>
     );
+  };
+
+  const saveAndGetFormData = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText('Save Changes'));
+    await waitFor(() => {
+      expect(apiClient.put).toHaveBeenCalled();
+    });
+    return vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
+  };
+
+  const rowOf = (displayValue: string) =>
+    screen.getByDisplayValue(displayValue).closest('[draggable="true"]')!;
+
+  const dragOnto = (dragged: Element, target: Element) => {
+    fireEvent.dragStart(dragged);
+    fireEvent.dragOver(target);
+    fireEvent.drop(target);
+  };
+
+  it('replaces an edited placeholder with a new participant instead of silently keeping the old name', async () => {
+    renderEditGameWith({
+      ...mockGame,
+      participants: [hostAddedPlaceholder('placeholder1', 'Guest Player')],
+    });
+    const user = userEvent.setup();
 
     const placeholderInput = await screen.findByDisplayValue('Guest Player');
     await user.clear(placeholderInput);
     await user.type(placeholderInput, '@realuser');
 
-    await user.click(screen.getByText('Save Changes'));
+    const formData = await saveAndGetFormData(user);
 
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-    const removedParticipantIds = JSON.parse(
-      (formData.get('removed_participant_ids') as string) ?? '[]'
-    );
-
-    // The edited row must not be re-sent as a no-op position update on the old id ...
-    expect(participantsPayload).not.toContainEqual(
-      expect.objectContaining({ participant_id: 'placeholder1' })
-    );
-    // ... it must be submitted as a new mention at the same position ...
-    expect(participantsPayload).toContainEqual({ mention: '@realuser', position: 1 });
-    // ... and the stale placeholder record must be explicitly removed.
-    expect(removedParticipantIds).toEqual(['placeholder1']);
+    // The edited row is sent as a new mention in its place, and the stale record removed.
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([{ mention: '@realuser' }]);
+    expect(JSON.parse(formData.get('removed_participant_ids') as string)).toEqual(['placeholder1']);
   });
 
-  it('includes the full disturbed prefix, not just the literally-moved participant, in the submitted payload', async () => {
-    const gameWithParticipants: GameSession = {
+  it('sends every participant as an ordered item in API order when nothing moved', async () => {
+    // API order puts the self-signup first; the form must not re-sort host-added rows up.
+    renderEditGameWith({
       ...mockGame,
       participants: [
-        selfAddedParticipant('p1', 'P1', '2025-01-01T00:00:00Z'),
-        selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
-        selfAddedParticipant('p3', 'P3', '2025-01-01T00:02:00Z'),
+        selfAddedParticipant('s1', 'S1', '2025-01-01T00:00:00Z'),
+        hostAddedPlaceholder('h1', 'Guest Player'),
       ],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithParticipants });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithParticipants });
-
     const user = userEvent.setup();
+    await screen.findByDisplayValue('@S1');
 
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
+    const formData = await saveAndGetFormData(user);
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('@P1')).toBeInTheDocument();
-    });
-
-    // Drag P1 (topmost) past P2 and P3, so it lands last: [P2, P3, P1]
-    const draggedRow = screen.getByDisplayValue('@P1').closest('[draggable="true"]')!;
-    const dropTargetRow = screen.getByDisplayValue('@P3').closest('[draggable="true"]')!;
-    fireEvent.dragStart(draggedRow);
-    fireEvent.dragOver(dropTargetRow);
-    fireEvent.drop(dropTargetRow);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-
-    // All three participants are included, not just the literally-dragged P1
-    expect(participantsPayload).toEqual([
-      { participant_id: 'p2', position: 1 },
-      { participant_id: 'p3', position: 2 },
-      { participant_id: 'p1', position: 3 },
-    ]);
-  });
-
-  it('keeps a departed participant by participant_id when it is part of the disturbed prefix', async () => {
-    const gameWithDeparted: GameSession = {
-      ...mockGame,
-      participants: [
-        { ...selfAddedParticipant('d1', 'unused', '2025-01-01T00:00:00Z'), display_name: null },
-        selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
-      ],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithDeparted });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
-    });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithDeparted });
-
-    const user = userEvent.setup();
-
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
-
-    const departedChip = await screen.findByTestId('unknown-member-chip');
-
-    // Drag the departed member below P2: [P2, d1]
-    const draggedRow = departedChip.closest('[draggable="true"]')!;
-    const dropTargetRow = screen.getByDisplayValue('@P2').closest('[draggable="true"]')!;
-    fireEvent.dragStart(draggedRow);
-    fireEvent.dragOver(dropTargetRow);
-    fireEvent.drop(dropTargetRow);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
     expect(JSON.parse(formData.get('participants') as string)).toEqual([
-      { participant_id: 'p2', position: 1 },
-      { participant_id: 'd1', position: 2 },
+      { participant_id: 's1' },
+      { participant_id: 'h1' },
     ]);
-    expect(formData.get('removed_participant_ids')).toBeNull();
   });
 
-  it('removes a departed participant when the host deletes its row', async () => {
-    const gameWithDeparted: GameSession = {
-      ...mockGame,
-      participants: [
-        { ...selfAddedParticipant('d1', 'unused', '2025-01-01T00:00:00Z'), display_name: null },
-        selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
-      ],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithDeparted });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
-    });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithDeparted });
-
-    const user = userEvent.setup();
-
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
-
-    const departedRow = (await screen.findByTestId('unknown-member-chip')).closest(
-      '[draggable="true"]'
-    ) as HTMLElement;
-    const rowButtons = within(departedRow).getAllByRole('button');
-    await user.click(rowButtons[rowButtons.length - 1]!);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    expect(JSON.parse(formData.get('removed_participant_ids') as string)).toEqual(['d1']);
-  });
-
-  it('excludes untouched participants below the highest explicitly-positioned index', async () => {
-    const gameWithParticipants: GameSession = {
+  it('sends the full screen order after a drag, including rows below the moved one', async () => {
+    renderEditGameWith({
       ...mockGame,
       participants: [
         selfAddedParticipant('p1', 'P1', '2025-01-01T00:00:00Z'),
@@ -1083,172 +954,93 @@ describe('EditGame', () => {
         selfAddedParticipant('p3', 'P3', '2025-01-01T00:02:00Z'),
         selfAddedParticipant('p4', 'P4', '2025-01-01T00:03:00Z'),
       ],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithParticipants });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithParticipants });
-
     const user = userEvent.setup();
+    await screen.findByDisplayValue('@P1');
 
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
+    // Drag P1 onto P3: [P2, P3, P1, P4]
+    dragOnto(rowOf('@P1'), rowOf('@P3'));
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('@P1')).toBeInTheDocument();
-    });
+    const formData = await saveAndGetFormData(user);
 
-    // Drag P1 past P2 and P3, landing just above the untouched P4: [P2, P3, P1, P4]
-    const draggedRow = screen.getByDisplayValue('@P1').closest('[draggable="true"]')!;
-    const dropTargetRow = screen.getByDisplayValue('@P3').closest('[draggable="true"]')!;
-    fireEvent.dragStart(draggedRow);
-    fireEvent.dragOver(dropTargetRow);
-    fireEvent.drop(dropTargetRow);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-
-    expect(participantsPayload).toEqual([
-      { participant_id: 'p2', position: 1 },
-      { participant_id: 'p3', position: 2 },
-      { participant_id: 'p1', position: 3 },
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([
+      { participant_id: 'p2' },
+      { participant_id: 'p3' },
+      { participant_id: 'p1' },
+      { participant_id: 'p4' },
     ]);
-    expect(
-      participantsPayload.find((p: { participant_id?: string }) => p.participant_id === 'p4')
-    ).toBeUndefined();
   });
 
-  it('includes every participant through the new highest explicitly-positioned index after two non-contiguous moves', async () => {
-    const gameWithParticipants: GameSession = {
+  it('keeps a departed participant by participant_id', async () => {
+    renderEditGameWith({
       ...mockGame,
-      participants: Array.from({ length: 8 }, (_, i) =>
-        selfAddedParticipant(`p${i + 1}`, `P${i + 1}`, `2025-01-01T00:0${i}:00Z`)
-      ),
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithParticipants });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
+      participants: [
+        { ...selfAddedParticipant('d1', 'unused', '2025-01-01T00:00:00Z'), display_name: null },
+        selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
+      ],
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithParticipants });
-
     const user = userEvent.setup();
 
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
+    const departedChip = await screen.findByTestId('unknown-member-chip');
+    dragOnto(departedChip.closest('[draggable="true"]')!, rowOf('@P2'));
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('@P1')).toBeInTheDocument();
-    });
+    const formData = await saveAndGetFormData(user);
 
-    // Move 1: drag P6 (index 5) to index 1 -> [P1, P6, P2, P3, P4, P5, P7, P8]
-    fireEvent.dragStart(screen.getByDisplayValue('@P6').closest('[draggable="true"]')!);
-    fireEvent.drop(screen.getByDisplayValue('@P2').closest('[draggable="true"]')!);
-
-    // Move 2: drag P8 (now index 7) to index 4 -> [P1, P6, P2, P3, P8, P4, P5, P7]
-    fireEvent.dragStart(screen.getByDisplayValue('@P8').closest('[draggable="true"]')!);
-    fireEvent.drop(screen.getByDisplayValue('@P4').closest('[draggable="true"]')!);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-
-    // Highest explicitly-positioned index is 4 (P8), so indices 0-4 are all included,
-    // not just the two literally-dragged participants (P6, P8).
-    expect(participantsPayload).toEqual([
-      { participant_id: 'p1', position: 1 },
-      { participant_id: 'p6', position: 2 },
-      { participant_id: 'p2', position: 3 },
-      { participant_id: 'p3', position: 4 },
-      { participant_id: 'p8', position: 5 },
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([
+      { participant_id: 'p2' },
+      { participant_id: 'd1' },
     ]);
+    expect(formData.get('removed_participant_ids')).toBeNull();
   });
 
-  it('pins the whole prefix above a newly-added participant to explicit positions', async () => {
-    const gameWithParticipants: GameSession = {
+  it('removes a departed participant when the host deletes its row', async () => {
+    renderEditGameWith({
+      ...mockGame,
+      participants: [
+        { ...selfAddedParticipant('d1', 'unused', '2025-01-01T00:00:00Z'), display_name: null },
+        selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
+      ],
+    });
+    const user = userEvent.setup();
+
+    const departedRow = (await screen.findByTestId('unknown-member-chip')).closest(
+      '[draggable="true"]'
+    ) as HTMLElement;
+    const rowButtons = within(departedRow).getAllByRole('button');
+    await user.click(rowButtons[rowButtons.length - 1]!);
+
+    const formData = await saveAndGetFormData(user);
+
+    expect(JSON.parse(formData.get('removed_participant_ids') as string)).toEqual(['d1']);
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([{ participant_id: 'p2' }]);
+  });
+
+  it('sends a newly added participant as a mention item at the bottom', async () => {
+    renderEditGameWith({
       ...mockGame,
       participants: [
         selfAddedParticipant('p1', 'P1', '2025-01-01T00:00:00Z'),
         selfAddedParticipant('p2', 'P2', '2025-01-01T00:01:00Z'),
       ],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithParticipants });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithParticipants });
-
     const user = userEvent.setup();
-
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('@P1')).toBeInTheDocument();
-    });
+    await screen.findByDisplayValue('@P1');
 
     await user.click(screen.getByText('Add Participant'));
-
     const mentionInputs = screen.getAllByPlaceholderText('@username or Discord user');
-    const newParticipantInput = mentionInputs[mentionInputs.length - 1]!;
-    fireEvent.change(newParticipantInput, { target: { value: '@NewGuy' } });
+    fireEvent.change(mentionInputs[mentionInputs.length - 1]!, { target: { value: '@NewGuy' } });
 
-    await user.click(screen.getByText('Save Changes'));
+    const formData = await saveAndGetFormData(user);
 
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-
-    // Harmless side effect: this freezes the already-correct FCFS order of P1/P2
-    // into explicit position values, since addParticipant always appends at the
-    // last index (the new highest explicitly-positioned index).
-    expect(participantsPayload).toEqual([
-      { participant_id: 'p1', position: 1 },
-      { participant_id: 'p2', position: 2 },
-      { mention: '@NewGuy', position: 3 },
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([
+      { participant_id: 'p1' },
+      { participant_id: 'p2' },
+      { mention: '@NewGuy' },
     ]);
   });
 
-  it('includes a dragged ROLE_MATCHED participant in the disturbed-prefix payload identically to SELF_ADDED', async () => {
-    const roleMatchedParticipant = (id: string, name: string, position: number): Participant => ({
+  it('sends a dragged ROLE_MATCHED participant like any other row', async () => {
+    const roleMatchedParticipant = (id: string, name: string): Participant => ({
       id,
       game_session_id: 'game123',
       user_id: `user-${id}`,
@@ -1256,54 +1048,139 @@ describe('EditGame', () => {
       display_name: name,
       joined_at: '2025-01-01T00:00:00Z',
       position_type: ParticipantType.ROLE_MATCHED,
-      position,
     });
-
-    const gameWithParticipants: GameSession = {
+    renderEditGameWith({
       ...mockGame,
       signup_method: 'ROLE_BASED',
-      participants: [roleMatchedParticipant('r1', 'R1', 0), roleMatchedParticipant('r2', 'R2', 1)],
-    };
-
-    vi.mocked(apiClient.get).mockImplementation((url: string) => {
-      if (url.includes('/games/')) return Promise.resolve({ data: gameWithParticipants });
-      if (url.includes('/channels')) return Promise.resolve({ data: mockChannels });
-      if (url.includes('/roles')) return Promise.resolve({ data: [] });
-      return Promise.reject(new Error('Unknown URL'));
+      participants: [roleMatchedParticipant('r1', 'R1'), roleMatchedParticipant('r2', 'R2')],
     });
-    vi.mocked(apiClient.put).mockResolvedValueOnce({ data: gameWithParticipants });
-
     const user = userEvent.setup();
+    await screen.findByDisplayValue('@R1');
 
-    render(
-      <AuthContext.Provider value={mockAuthContextValue}>
-        <BrowserRouter>
-          <EditGame />
-        </BrowserRouter>
-      </AuthContext.Provider>
-    );
+    dragOnto(rowOf('@R1'), rowOf('@R2'));
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('@R1')).toBeInTheDocument();
-    });
+    const formData = await saveAndGetFormData(user);
 
-    // Drag R1 below R2: [R2, R1]
-    fireEvent.dragStart(screen.getByDisplayValue('@R1').closest('[draggable="true"]')!);
-    fireEvent.drop(screen.getByDisplayValue('@R2').closest('[draggable="true"]')!);
-
-    await user.click(screen.getByText('Save Changes'));
-
-    await waitFor(() => {
-      expect(apiClient.put).toHaveBeenCalled();
-    });
-
-    const formData = vi.mocked(apiClient.put).mock.calls[0]![1] as FormData;
-    const participantsPayload = JSON.parse(formData.get('participants') as string);
-
-    expect(participantsPayload).toEqual([
-      { participant_id: 'r2', position: 1 },
-      { participant_id: 'r1', position: 2 },
+    expect(JSON.parse(formData.get('participants') as string)).toEqual([
+      { participant_id: 'r2' },
+      { participant_id: 'r1' },
     ]);
+  });
+
+  describe('host-selected-with-waitlist games', () => {
+    const waitlistGame = (
+      maxPlayers: number,
+      confirmed: Participant[],
+      waitlist: Participant[]
+    ): GameSession => ({
+      ...mockGame,
+      signup_method: 'HOST_SELECTED_WITH_WAITLIST',
+      max_players: maxPlayers,
+      participants: [...confirmed, ...waitlist],
+      confirmed_participants: confirmed,
+      waitlist_participants: waitlist,
+    });
+
+    it('sends confirmed and waitlist lists split at the confirmed slots', async () => {
+      renderEditGameWith(
+        waitlistGame(
+          2,
+          [selfAddedParticipant('c1', 'C1', '2025-01-01T00:00:00Z')],
+          [
+            selfAddedParticipant('w1', 'W1', '2025-01-01T00:01:00Z'),
+            selfAddedParticipant('w2', 'W2', '2025-01-01T00:02:00Z'),
+          ]
+        )
+      );
+      const user = userEvent.setup();
+      await screen.findByDisplayValue('@C1');
+
+      // Drop W2 on the open slot: it takes that confirmed seat.
+      dragOnto(rowOf('@W2'), screen.getByTestId('open-slot'));
+
+      const formData = await saveAndGetFormData(user);
+
+      expect(JSON.parse(formData.get('participants') as string)).toEqual({
+        confirmed: [{ participant_id: 'c1' }, { participant_id: 'w2' }],
+        waitlist: [{ participant_id: 'w1' }],
+      });
+    });
+
+    it('never changes the confirmed set when the host reorders the waitlist', async () => {
+      renderEditGameWith(
+        waitlistGame(
+          1,
+          [selfAddedParticipant('c1', 'C1', '2025-01-01T00:00:00Z')],
+          [
+            selfAddedParticipant('w1', 'W1', '2025-01-01T00:01:00Z'),
+            selfAddedParticipant('w2', 'W2', '2025-01-01T00:02:00Z'),
+          ]
+        )
+      );
+      const user = userEvent.setup();
+      await screen.findByDisplayValue('@C1');
+
+      dragOnto(rowOf('@W2'), rowOf('@W1'));
+
+      const formData = await saveAndGetFormData(user);
+
+      expect(JSON.parse(formData.get('participants') as string)).toEqual({
+        confirmed: [{ participant_id: 'c1' }],
+        waitlist: [{ participant_id: 'w2' }, { participant_id: 'w1' }],
+      });
+    });
+
+    it('leaves an open slot when a confirmed player is removed, so nobody is promoted', async () => {
+      renderEditGameWith(
+        waitlistGame(
+          2,
+          [
+            selfAddedParticipant('c1', 'C1', '2025-01-01T00:00:00Z'),
+            selfAddedParticipant('c2', 'C2', '2025-01-01T00:01:00Z'),
+          ],
+          [selfAddedParticipant('w1', 'W1', '2025-01-01T00:02:00Z')]
+        )
+      );
+      const user = userEvent.setup();
+      await screen.findByDisplayValue('@C1');
+
+      const rowButtons = within(rowOf('@C1') as HTMLElement).getAllByRole('button');
+      await user.click(rowButtons[rowButtons.length - 1]!);
+      expect(screen.getByTestId('open-slot')).toBeInTheDocument();
+
+      const formData = await saveAndGetFormData(user);
+
+      expect(JSON.parse(formData.get('participants') as string)).toEqual({
+        confirmed: [{ participant_id: 'c2' }],
+        waitlist: [{ participant_id: 'w1' }],
+      });
+      expect(JSON.parse(formData.get('removed_participant_ids') as string)).toEqual(['c1']);
+    });
+
+    it('puts a newly added participant in the first open confirmed slot', async () => {
+      renderEditGameWith(
+        waitlistGame(
+          2,
+          [selfAddedParticipant('c1', 'C1', '2025-01-01T00:00:00Z')],
+          [selfAddedParticipant('w1', 'W1', '2025-01-01T00:01:00Z')]
+        )
+      );
+      const user = userEvent.setup();
+      await screen.findByDisplayValue('@C1');
+
+      await user.click(screen.getByText('Add Participant'));
+      const blankInput = screen
+        .getAllByPlaceholderText('@username or Discord user')
+        .find((el) => (el as HTMLInputElement).value === '')!;
+      fireEvent.change(blankInput, { target: { value: '@NewGuy' } });
+
+      const formData = await saveAndGetFormData(user);
+
+      expect(JSON.parse(formData.get('participants') as string)).toEqual({
+        confirmed: [{ participant_id: 'c1' }, { mention: '@NewGuy' }],
+        waitlist: [{ participant_id: 'w1' }],
+      });
+    });
   });
 });
 
@@ -1330,7 +1207,6 @@ describe('EditGame - post_at scheduling field', () => {
       display_name: 'Test Host',
       joined_at: '2025-01-01T00:00:00Z',
       position_type: ParticipantType.SELF_ADDED,
-      position: 0,
     },
     reminder_minutes: [60],
     notify_role_ids: [],
@@ -1447,7 +1323,6 @@ describe('EditGame - recur_rule field', () => {
       display_name: 'Test Host',
       joined_at: '2025-01-01T00:00:00Z',
       position_type: ParticipantType.SELF_ADDED,
-      position: 0,
     },
     reminder_minutes: [],
     notify_role_ids: [],

@@ -703,7 +703,7 @@ describe('GameForm - switching signup method refreshes the participant list', ()
     updated_at: '2025-01-01T00:00:00Z',
   };
 
-  it('re-enables a host-added waitlist entry for editing after switching to Self Signup', async () => {
+  it('adds and removes the open confirmed slots when the signup method changes', async () => {
     const user = userEvent.setup();
     const confirmedParticipant = {
       id: 'confirmed-1',
@@ -713,10 +713,7 @@ describe('GameForm - switching signup method refreshes the participant list', ()
       display_name: 'Player A',
       joined_at: new Date().toISOString(),
       position_type: ParticipantType.HOST_ADDED,
-      position: 1,
     };
-    // A host-added entry sitting past max_players -- e.g. a manually-queued waitlist
-    // marker like the "Auto Waitlisters End" entry from the bug report.
     const waitlistedMarker = {
       id: 'waitlist-1',
       game_session_id: 'game-1',
@@ -725,10 +722,9 @@ describe('GameForm - switching signup method refreshes the participant list', ()
       display_name: 'Auto Waitlisters End',
       joined_at: new Date().toISOString(),
       position_type: ParticipantType.HOST_ADDED,
-      position: 99,
     };
 
-    const { getAllByPlaceholderText, getByTestId } = renderWithAuth(
+    const { getByTestId, queryAllByTestId } = renderWithAuth(
       <GameForm
         mode="edit"
         guildId="guild1"
@@ -741,7 +737,7 @@ describe('GameForm - switching signup method refreshes the participant list', ()
           channel_id: 'ch1',
           description: 'Test',
           signup_method: 'HOST_SELECTED_WITH_WAITLIST',
-          max_players: 1,
+          max_players: 2,
           participants: [confirmedParticipant, waitlistedMarker],
           confirmed_participants: [confirmedParticipant],
           waitlist_participants: [waitlistedMarker],
@@ -751,23 +747,16 @@ describe('GameForm - switching signup method refreshes the participant list', ()
       />
     );
 
-    const findMarkerInput = () =>
-      getAllByPlaceholderText('@username or Discord user').find(
-        (el) => (el as HTMLInputElement).value === 'Auto Waitlisters End'
-      );
-
-    // Before the switch: displayed read-only, as HOST_SELECTED_WITH_WAITLIST's waitlist entry
-    expect(findMarkerInput()).toBeDisabled();
+    // Host-added rows stay editable in either section; editability follows origin.
+    expect(screen.getByDisplayValue('Auto Waitlisters End')).not.toBeDisabled();
+    expect(queryAllByTestId('open-slot')).toHaveLength(1);
 
     const select = getByTestId('signup-method-select');
     await user.click(within(select).getByRole('combobox'));
     await user.click(screen.getByRole('option', { name: 'Self Signup' }));
 
-    // After the switch: the same row must be re-editable (isReadOnly recomputed) instead
-    // of silently staying pinned to a stale HOST_SELECTED_WITH_WAITLIST read-only flag --
-    // a stale isExplicitlyPositioned flag here is what causes the row to be dropped from
-    // the submitted payload and deleted server-side.
-    expect(findMarkerInput()).not.toBeDisabled();
+    expect(queryAllByTestId('open-slot')).toHaveLength(0);
+    expect(screen.getByDisplayValue('Auto Waitlisters End')).not.toBeDisabled();
   });
 });
 
@@ -782,7 +771,7 @@ describe('GameForm - edit mode with non-HSWW participants', () => {
     updated_at: '2025-01-01T00:00:00Z',
   };
 
-  it('pre-populates participant inputs sorted by HOST_ADDED position', () => {
+  it('shows participants in API order without re-sorting host-added rows first', () => {
     const { getAllByRole } = renderWithAuth(
       <GameForm
         mode="edit"
@@ -804,7 +793,6 @@ describe('GameForm - edit mode with non-HSWW participants', () => {
               display_name: 'Player B',
               joined_at: new Date().toISOString(),
               position_type: ParticipantType.SELF_ADDED,
-              position: 2,
             },
             {
               id: 'p2',
@@ -814,7 +802,6 @@ describe('GameForm - edit mode with non-HSWW participants', () => {
               display_name: 'Player A',
               joined_at: new Date().toISOString(),
               position_type: ParticipantType.HOST_ADDED,
-              position: 1,
             },
           ],
         }}
@@ -823,10 +810,10 @@ describe('GameForm - edit mode with non-HSWW participants', () => {
       />
     );
 
-    const participantInputs = getAllByRole('textbox').filter(
-      (el) => el.getAttribute('placeholder') === '@username or Discord user'
-    );
-    expect(participantInputs).toHaveLength(2);
+    const participantValues = getAllByRole('textbox')
+      .filter((el) => el.getAttribute('placeholder') === '@username or Discord user')
+      .map((el) => (el as HTMLInputElement).value);
+    expect(participantValues).toEqual(['@Player B', '@Player A']);
   });
 });
 
@@ -863,7 +850,6 @@ describe('GameForm - departed participants', () => {
               display_name: null,
               joined_at: new Date().toISOString(),
               position_type: ParticipantType.HOST_ADDED,
-              position: 1,
             },
             {
               id: 'p2',
@@ -873,7 +859,6 @@ describe('GameForm - departed participants', () => {
               display_name: 'Player A',
               joined_at: new Date().toISOString(),
               position_type: ParticipantType.HOST_ADDED,
-              position: 2,
             },
           ],
         }}

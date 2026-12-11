@@ -86,12 +86,12 @@ Replace the coupled `(position_type, position, joined_at)` participant ordering 
 - [x] Task 6.1: Drop position column, UNPOSITIONED_SENTINEL, response field, stale comments
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 152-161)
 
-### [ ] Phase 7: Frontend
+### [x] Phase 7: Frontend
 
-- [ ] Task 7.1: Ordered payload, API-order display, remove isExplicitlyPositioned, drop Participant.position
+- [x] Task 7.1: Ordered payload, API-order display, remove isExplicitlyPositioned, drop Participant.position
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 164-172)
 
-- [ ] Task 7.2: Record out-of-scope follow-up (cutoff divider and Save confirmation)
+- [x] Task 7.2: Record out-of-scope follow-up (cutoff divider and Save confirmation)
   - Details: .copilot-tracking/planning/details/20261209-01-participant-sort-key-reordering-details.md (Lines 173-178)
 
 ## Dependencies

@@ -35,8 +35,6 @@ export interface ParticipantInput {
   id: string;
   mention: string;
   resolvedMention?: string; // <@discordId> set after disambiguation; used for submission
-  preFillPosition: number;
-  isExplicitlyPositioned?: boolean; // Track if user explicitly moved/added this participant
   isReadOnly?: boolean; // Joined participants can't be edited, only reordered/removed
   isOpenSlot?: boolean; // Placeholder for an unfilled confirmed slot
   validationStatus?: 'valid' | 'unknown' | 'invalid'; // Track validation state
@@ -52,13 +50,24 @@ export interface ParticipantInput {
 interface EditableParticipantListProps {
   participants: ParticipantInput[];
   onChange: (participants: ParticipantInput[]) => void;
+  // Host-selected-with-waitlist games: the first `confirmedSlots` entries (players and
+  // open slots) are the confirmed seats and everything below is the waitlist.
+  confirmedSlots?: number;
 }
 
 export const EditableParticipantList: FC<EditableParticipantListProps> = ({
   participants,
   onChange,
+  confirmedSlots,
 }) => {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+
+  const isConfirmedSlot = (index: number) => confirmedSlots !== undefined && index < confirmedSlots;
+
+  // An open slot pushed below the confirmed seats no longer stands for a seat.
+  const emitChange = (updated: ParticipantInput[]) => {
+    onChange(updated.filter((p, index) => !p.isOpenSlot || isConfirmedSlot(index)));
+  };
 
   const handleMentionChange = (id: string, newMention: string) => {
     onChange(
@@ -75,49 +84,61 @@ export const EditableParticipantList: FC<EditableParticipantListProps> = ({
     );
   };
 
+  // A new row takes the first open confirmed slot, if any, so adding a player to a
+  // game with room confirms them; otherwise it goes to the bottom.
   const addParticipant = () => {
     const newParticipant: ParticipantInput = {
       id: `temp-${Date.now()}-${Math.random()}`,
       mention: '',
-      preFillPosition: participants.length + 1,
-      isExplicitlyPositioned: true, // New participants are explicitly positioned
       validationStatus: 'unknown',
     };
-    onChange([...participants, newParticipant]);
+    const openSlotIndex = participants.findIndex(
+      (p, index) => p.isOpenSlot && isConfirmedSlot(index)
+    );
+    if (openSlotIndex === -1) {
+      emitChange([...participants, newParticipant]);
+      return;
+    }
+    emitChange(participants.map((p, index) => (index === openSlotIndex ? newParticipant : p)));
   };
 
+  // Removing a confirmed player leaves an open slot, so nobody below moves up into the
+  // confirmed seats without the host putting them there.
   const removeParticipant = (id: string) => {
-    const filtered = participants.filter((p) => p.id !== id);
-    const reindexed = filtered.map((p, idx) => ({ ...p, preFillPosition: idx + 1 }));
-    onChange(reindexed);
+    emitChange(
+      participants.flatMap((p, index) => {
+        if (p.id !== id) return [p];
+        if (!isConfirmedSlot(index)) return [];
+        return [
+          {
+            id: `open-slot-removed-${id}`,
+            mention: '',
+            isOpenSlot: true,
+            validationStatus: 'valid' as const,
+          },
+        ];
+      })
+    );
   };
 
   const moveUp = (index: number) => {
     if (index === 0) return;
     const newParticipants = [...participants];
     [newParticipants[index - 1], newParticipants[index]] = [
-      { ...newParticipants[index]!, isExplicitlyPositioned: true }, // Mark moved participant
-      newParticipants[index - 1]!, // Other participant keeps its state
+      newParticipants[index]!,
+      newParticipants[index - 1]!,
     ];
-    const reindexed = newParticipants.map((p, idx) => ({
-      ...p,
-      preFillPosition: idx + 1,
-    }));
-    onChange(reindexed);
+    emitChange(newParticipants);
   };
 
   const moveDown = (index: number) => {
     if (index === participants.length - 1) return;
     const newParticipants = [...participants];
     [newParticipants[index], newParticipants[index + 1]] = [
-      newParticipants[index + 1]!, // Other participant keeps its state
-      { ...newParticipants[index]!, isExplicitlyPositioned: true }, // Mark moved participant
+      newParticipants[index + 1]!,
+      newParticipants[index]!,
     ];
-    const reindexed = newParticipants.map((p, idx) => ({
-      ...p,
-      preFillPosition: idx + 1,
-    }));
-    onChange(reindexed);
+    emitChange(newParticipants);
   };
 
   const handleDragStart = (index: number) => {
@@ -137,20 +158,10 @@ export const EditableParticipantList: FC<EditableParticipantListProps> = ({
     }
 
     const newParticipants = [...participants];
-    const draggedItem = { ...newParticipants[draggedIndex]!, isExplicitlyPositioned: true };
+    const [draggedItem] = newParticipants.splice(draggedIndex, 1);
+    newParticipants.splice(dropIndex, 0, draggedItem!);
 
-    // Remove dragged item
-    newParticipants.splice(draggedIndex, 1);
-    // Insert at new position
-    newParticipants.splice(dropIndex, 0, draggedItem);
-
-    // Reindex positions
-    const reindexed = newParticipants.map((p, idx) => ({
-      ...p,
-      preFillPosition: idx + 1,
-    }));
-
-    onChange(reindexed);
+    emitChange(newParticipants);
     setDraggedIndex(null);
   };
 
@@ -177,6 +188,7 @@ export const EditableParticipantList: FC<EditableParticipantListProps> = ({
           p.isOpenSlot ? (
             <Box
               key={p.id}
+              data-testid="open-slot"
               onDragOver={(e) => handleDragOver(e, index)}
               onDrop={(e) => handleDrop(e, index)}
               sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'flex-start' }}

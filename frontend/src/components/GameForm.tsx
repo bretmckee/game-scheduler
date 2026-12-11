@@ -55,6 +55,7 @@ import { ChannelValidationErrors } from './ChannelValidationErrors';
 import { formatParticipantDisplay } from '../utils/formatParticipant';
 import { toMemberRef } from '../types/memberRef';
 import { EditorTextState, fromEditorText, toEditorText } from '../utils/mentionTokens';
+import { confirmedSlotCount } from '../utils/participantPayload';
 import {
   EditableParticipantList,
   ParticipantInput as EditableParticipantInput,
@@ -274,68 +275,45 @@ function participantRowText(
 }
 
 /**
- * Build the editable participant list for the form.
+ * A persisted participant as an editor row. Only host-added rows (typed-in names and
+ * placeholders) are editable text; joined players can be reordered or removed.
+ */
+function toEditorRow(p: Participant): EditableParticipantInput {
+  return {
+    id: p.id,
+    ...participantRowText(p),
+    isReadOnly: p.position_type !== ParticipantType.HOST_ADDED,
+    validationStatus: 'valid' as const,
+  };
+}
+
+/**
+ * Build the editable participant list for the form, in the order the API returned.
  *
  * `signupMethod` defaults to `data.signup_method` (the server-side value) but callers
- * may pass a pending, not-yet-saved signup method instead. This lets the form refresh
- * `isExplicitlyPositioned`/`isReadOnly` flags immediately when the host changes the
- * signup method dropdown, before the change is submitted -- otherwise those flags stay
- * pinned to the original method and a host-added participant positioned past the old
- * method's confirmed slots (e.g. a manually queued waitlist entry) is silently dropped
- * from the next save's payload.
+ * may pass a pending, not-yet-saved signup method instead, so switching the dropdown to
+ * or from host-selected-with-waitlist adds or removes the open confirmed slots before
+ * the change is submitted.
  */
 function buildParticipantList(
   data: Partial<GameSession>,
   signupMethod: string | undefined = data.signup_method
 ): EditableParticipantInput[] {
   if (signupMethod === SignupMethod.HOST_SELECTED_WITH_WAITLIST) {
-    const confirmed = (data.confirmed_participants ?? []).map((p, index) => ({
-      id: p.id,
-      ...participantRowText(p),
-      isValid: true,
-      preFillPosition: index + 1,
-      isExplicitlyPositioned: true,
-      isReadOnly: false,
-      validationStatus: 'valid' as const,
-    }));
-    const maxSlots = data.max_players ?? UI.DEFAULT_MAX_PLAYERS;
-    const openSlotCount = Math.max(0, maxSlots - confirmed.length);
-    const openSlots = Array.from({ length: openSlotCount }, (_, i) => ({
-      id: `open-slot-${i}`,
-      mention: '',
-      preFillPosition: confirmed.length + i + 1,
-      isOpenSlot: true as const,
-      isExplicitlyPositioned: false,
-      validationStatus: 'valid' as const,
-    }));
-    const waitlisted = (data.waitlist_participants ?? []).map((p, index) => ({
-      id: p.id,
-      ...participantRowText(p),
-      isValid: true,
-      preFillPosition: confirmed.length + openSlotCount + index + 1,
-      isExplicitlyPositioned: false,
-      isReadOnly: true,
-      validationStatus: 'valid' as const,
-    }));
+    const confirmed = (data.confirmed_participants ?? []).map(toEditorRow);
+    const openSlots = Array.from(
+      { length: confirmedSlotCount(data) - confirmed.length },
+      (_, i) => ({
+        id: `open-slot-${i}`,
+        mention: '',
+        isOpenSlot: true as const,
+        validationStatus: 'valid' as const,
+      })
+    );
+    const waitlisted = (data.waitlist_participants ?? []).map(toEditorRow);
     return [...confirmed, ...openSlots, ...waitlisted];
   }
-  return (data.participants ?? [])
-    .sort((a, b) => {
-      const aPos =
-        a.position_type === ParticipantType.HOST_ADDED ? a.position : Number.MAX_SAFE_INTEGER;
-      const bPos =
-        b.position_type === ParticipantType.HOST_ADDED ? b.position : Number.MAX_SAFE_INTEGER;
-      return aPos - bPos;
-    })
-    .map((p, index) => ({
-      id: p.id,
-      ...participantRowText(p),
-      isValid: true,
-      preFillPosition: index + 1,
-      isExplicitlyPositioned: p.position_type === ParticipantType.HOST_ADDED,
-      isReadOnly: p.position_type !== ParticipantType.HOST_ADDED,
-      validationStatus: 'valid' as const,
-    }));
+  return (data.participants ?? []).map(toEditorRow);
 }
 
 export const GameForm: FC<GameFormProps> = ({
@@ -593,9 +571,8 @@ export const GameForm: FC<GameFormProps> = ({
     return `${count}/${MAX_SIGNUP_INSTRUCTIONS_LENGTH} characters`;
   };
 
-  // Changing the signup method changes which participants count as "explicitly
-  // positioned" vs. read-only waitlist entries, so the participant list must be rebuilt
-  // for the new method rather than left with flags computed for the old one.
+  // Switching to or from host-selected-with-waitlist adds or removes the open confirmed
+  // slots, so the participant list is rebuilt for the new method.
   const applySignupMethodChange = (newSignupMethod: string) => {
     setFormData((prev) => ({
       ...prev,
@@ -1111,6 +1088,11 @@ export const GameForm: FC<GameFormProps> = ({
           <EditableParticipantList
             participants={formData.participants}
             onChange={handleParticipantsChange}
+            confirmedSlots={
+              initialData && formData.signupMethod === SignupMethod.HOST_SELECTED_WITH_WAITLIST
+                ? confirmedSlotCount(initialData)
+                : undefined
+            }
           />
 
           {removedMentionCount > 0 && (

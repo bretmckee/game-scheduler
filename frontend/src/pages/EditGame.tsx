@@ -23,9 +23,13 @@ import { StatusCodes } from 'http-status-codes';
 import { Container, CircularProgress, Alert } from '@mui/material';
 import { useNavigate, useParams } from 'react-router';
 import { apiClient } from '../api/client';
-import { Channel, DiscordRole, GameSession, Participant } from '../types';
+import { Channel, DiscordRole, GameSession, Participant, SignupMethod } from '../types';
 import { GameForm, GameFormData } from '../components/GameForm';
-import { ParticipantInput } from '../components/EditableParticipantList';
+import {
+  buildParticipantsPayload,
+  confirmedSlotCount,
+  isReplacedParticipant,
+} from '../utils/participantPayload';
 
 /**
  * Resolve the `where` field for a game-update submission.
@@ -48,52 +52,9 @@ function resolveWherePayload(currentWhere: string, game: GameSession): string {
   return currentWhere;
 }
 
-/**
- * True if a persisted participant's mention was edited in place (text changed but the
- * row kept its original, non-"temp-" id). The update API has no way to change who
- * occupies an existing participant_id, so an edited row must be submitted as a removal
- * of the old id plus a new mention, rather than the usual position-only update.
- */
-function isReplacedParticipant(p: ParticipantInput): boolean {
-  return (
-    !p.id.startsWith('temp-') &&
-    p.originalMention !== undefined &&
-    p.mention.trim() !== p.originalMention
-  );
-}
-
 /** Trim each entry and drop blank ones; an empty list tells the API to clear rewards. */
 function buildRewardsPayload(rewards: string[]): string[] {
   return rewards.map((entry) => entry.trim()).filter((entry) => entry !== '');
-}
-
-/**
- * Build the participants payload for a game-update submission.
- *
- * Includes every participant whose mention is non-empty and who is either
- * explicitly positioned (the participant the host literally moved/added) or
- * displayed at or above the highest explicitly-positioned index — the
- * "disturbed prefix" that was reindexed as a side effect of that move.
- * Participants below that index are omitted entirely and keep whatever
- * position (sentinel or previously-explicit) they already had server-side.
- */
-function buildParticipantsPayload(
-  participants: ParticipantInput[]
-): Array<{ participant_id: string; position: number } | { mention: string; position: number }> {
-  const highestExplicitIndex = participants.reduce(
-    (max, p, idx) => (p.isExplicitlyPositioned ? idx : max),
-    -1
-  );
-  return participants
-    .filter(
-      (p, idx) => p.mention.trim() && (p.isExplicitlyPositioned || idx <= highestExplicitIndex)
-    )
-    .map((p) => {
-      if (!p.id.startsWith('temp-') && !isReplacedParticipant(p)) {
-        return { participant_id: p.id, position: p.preFillPosition };
-      }
-      return { mention: p.resolvedMention ?? p.mention.trim(), position: p.preFillPosition };
-    });
 }
 
 interface EditGameState {
@@ -180,6 +141,18 @@ export const EditGame: FC = () => {
     fetchGameAndChannels();
   }, [gameId]);
 
+  const appendParticipantsPayload = (payload: FormData, formData: GameFormData) => {
+    const participantsPayload = buildParticipantsPayload(
+      formData.participants,
+      formData.signupMethod === SignupMethod.HOST_SELECTED_WITH_WAITLIST
+        ? confirmedSlotCount(state.game!)
+        : undefined
+    );
+    if (participantsPayload !== null) {
+      payload.append('participants', JSON.stringify(participantsPayload));
+    }
+  };
+
   const handleSubmit = async (formData: GameFormData) => {
     if (!gameId) {
       throw new Error('Game ID is required');
@@ -242,11 +215,7 @@ export const EditGame: FC = () => {
       // Add signup method
       payload.append('signup_method', formData.signupMethod);
 
-      // Add participants as JSON array
-      const participantsList = buildParticipantsPayload(formData.participants);
-      if (participantsList.length > 0) {
-        payload.append('participants', JSON.stringify(participantsList));
-      }
+      appendParticipantsPayload(payload, formData);
 
       // Add removed participant IDs as JSON array
       if (removedParticipantIds.length > 0) {
@@ -389,10 +358,7 @@ export const EditGame: FC = () => {
       payload.append('expected_duration_minutes', Math.max(elapsedMinutes, 1).toString());
     }
     payload.append('signup_method', formData.signupMethod);
-    const participantsList = buildParticipantsPayload(formData.participants);
-    if (participantsList.length > 0) {
-      payload.append('participants', JSON.stringify(participantsList));
-    }
+    appendParticipantsPayload(payload, formData);
     if (removedParticipantIds.length > 0) {
       payload.append('removed_participant_ids', JSON.stringify(removedParticipantIds));
     }
