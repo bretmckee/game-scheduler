@@ -1,5 +1,25 @@
 # Release Notes
 
+## v1.5.0 — 2026-12-11
+
+<!-- release-notes-skill: generated-through=982ce0414c777afefc8e6daa6033b60993500cf1 -->
+
+**New**
+
+- Hosts can now list rewards as separate entries, with one box per reward and up to 20 in all. In Discord, each reward shows as its own spoiler. If they're too long to fit in the announcement, it shows a "View rewards" link to the game page instead.
+- Cloning a game now keeps the original game's date and time. Before, it moved the game 14 days later. If that date has already passed, the form flags it as soon as it opens.
+- The game editor now shows players in the same order as the game page and Discord. Saving keeps exactly the order the host arranged.
+- In host-selected games with a waitlist, removing a confirmed player now leaves their seat open, so nobody from the waitlist is promoted without the host choosing them. "Add Participant" fills the first open seat.
+- On the website, @mentions and #channels in a game's description and signup instructions now show as names, not raw text.
+
+**Fixed**
+
+- Fixed hosts getting stuck in a "Multiple matches found" loop when they typed a member's full name and other members' names started the same way. The exact match is now chosen automatically. Picking one of the suggestions also works on the next save, so the prompt no longer keeps coming back.
+- Fixed saving a game whose description mentioned people or channels: saving could fail or drop the mentions, even when the host hadn't changed that text.
+- Fixed a player getting no DM when they were moved to the waitlist because someone with a priority role joined.
+- Members who have left the server now show as "unknown member" instead of "Unknown User" or a raw ID.
+- Fixed long rewards stopping a game's Discord announcement from updating.
+
 ## v1.4.0 — 2026-11-13
 
 <!-- release-notes-skill: generated-through=7e9d77cf755ab0486a3d86901d73b5671892ad25 -->
